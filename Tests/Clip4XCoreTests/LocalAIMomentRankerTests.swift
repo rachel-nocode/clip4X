@@ -147,3 +147,19 @@ import Testing
         )
     }
 }
+
+
+@Test func rankerRejectsLongGuessesAndSnapsCutThroughSpokenWord() throws {
+    let data = Data(#"{"clips":[{"title":"Useful cut","theme":"demo","reason":"result","start":4.3,"end":15.5,"score":90},{"title":"Entire recording","theme":"none","reason":"too long","start":0,"end":120,"score":99}]}"#.utf8)
+    let clips = try LocalAIMomentRanker.decodeCandidates(
+        from: data, providerName: "Codex",
+        segments: [TranscriptSegment(start: 4, end: 16, text: "Observe the result.", words: [
+            TranscriptWord(word: "Observe", start: 4, end: 4.6),
+            TranscriptWord(word: "result.", start: 15.2, end: 16)
+        ])], sourceDuration: 120
+    )
+    #expect(clips.count == 1)
+    #expect(clips.first?.title == "Useful cut")
+    #expect(clips.first?.start ?? 5 < 4)
+    #expect(clips.first?.end ?? 0 > 16)
+}

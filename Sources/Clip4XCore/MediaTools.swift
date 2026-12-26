@@ -95,7 +95,8 @@ public struct MediaTools: Sendable {
         ratio: ExportRatio,
         overlays: [TimedOverlay],
         destinationURL: URL,
-        layout: ResolvedLayout = .fit
+        layout: ResolvedLayout = .fit,
+        style: StackStyle = .talkingHead
     ) async throws {
         _ = try await runComposition(
             videoURL: videoURL,
@@ -105,6 +106,7 @@ public struct MediaTools: Sendable {
             overlays: overlays,
             destinationURL: destinationURL,
             layout: layout,
+            style: style,
             singleFrame: false
         )
     }
@@ -114,7 +116,8 @@ public struct MediaTools: Sendable {
         at seconds: Double,
         ratio: ExportRatio,
         destinationURL: URL,
-        layout: ResolvedLayout = .fit
+        layout: ResolvedLayout = .fit,
+        style: StackStyle = .talkingHead
     ) async throws {
         _ = try await runComposition(
             videoURL: videoURL,
@@ -124,6 +127,7 @@ public struct MediaTools: Sendable {
             overlays: [],
             destinationURL: destinationURL,
             layout: layout,
+            style: style,
             singleFrame: true
         )
     }
@@ -147,9 +151,10 @@ public struct MediaTools: Sendable {
         overlays: [TimedOverlay],
         destinationURL: URL,
         layout: ResolvedLayout,
+        style: StackStyle,
         singleFrame: Bool
     ) async throws {
-        var filterParts = CompositionFilter.baseGraph(ratio: ratio, layout: layout)
+        var filterParts = CompositionFilter.baseGraph(ratio: ratio, layout: layout, style: style)
         var inputLabel = "v0"
         for (index, overlay) in overlays.enumerated() {
             let inputIndex = index + 1

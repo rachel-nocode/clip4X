@@ -46,7 +46,7 @@ struct ContentView: View {
                 Text("Clip4X")
                     .font(.system(size: 18, weight: .bold))
                     .foregroundStyle(MDColor.onSurface)
-                Text("Find, review, and export clean clips")
+                Text("The short-form editing desk")
                     .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(MDColor.muted)
             }
@@ -75,6 +75,7 @@ struct ContentView: View {
                 dropZone
                 youtubeImportField
                 formatSection
+                presentationSection
                 layoutSection
                 rankerSection
                 actionSection
@@ -135,8 +136,9 @@ struct ContentView: View {
             )
         }
         .buttonStyle(.plain)
+        .disabled(model.isWorking)
         .dropDestination(for: URL.self) { urls, _ in
-            guard let url = urls.first else { return false }
+            guard !model.isWorking, let url = urls.first else { return false }
             model.loadVideo(url)
             return true
         }
@@ -205,8 +207,64 @@ struct ContentView: View {
                         .frame(maxWidth: .infinity)
                     }
                     .buttonStyle(ChipButtonStyle(selected: model.selectedRatio == ratio))
+                    .disabled(model.isWorking)
                 }
             }
+        }
+    }
+
+    private var presentationSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            SectionLabel("Visual direction")
+            HStack(spacing: 8) {
+                ForEach(PresentationStyle.allCases) { style in
+                    Button {
+                        model.selectedPresentation = style
+                    } label: {
+                        VStack(spacing: 8) {
+                            ZStack(alignment: .topLeading) {
+                                RoundedRectangle(cornerRadius: 5)
+                                    .fill(Color(hex: 0x101317))
+                                    .frame(width: 48, height: 80)
+                                if style == .editorial {
+                                    Rectangle().fill(Color(hex: 0x686D77))
+                                        .frame(width: 36, height: 25).offset(x: 4, y: 7)
+                                    Rectangle().fill(Color(hex: 0x414650))
+                                        .frame(width: 30, height: 18).offset(x: 7, y: 35)
+                                    Rectangle().fill(Color(hex: 0xE4E7ED))
+                                        .frame(width: 23, height: 2).offset(x: 11, y: 62)
+                                } else {
+                                    RoundedRectangle(cornerRadius: 3)
+                                        .fill(Color(hex: 0x686D77))
+                                        .frame(width: 40, height: 27).offset(x: 4, y: 7)
+                                    Rectangle().fill(Color(hex: 0x414650))
+                                        .frame(width: 48, height: 43).offset(y: 35)
+                                    RoundedRectangle(cornerRadius: 2)
+                                        .fill(Color(hex: 0xE4E7ED))
+                                        .frame(width: 36, height: 8).offset(x: 6, y: 32)
+                                }
+                            }
+                            Text(style.label).font(.system(size: 12, weight: .semibold))
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 12)
+                        .foregroundStyle(model.selectedPresentation == style ? MDColor.primary : MDColor.onSurface)
+                        .background(model.selectedPresentation == style ? MDColor.primaryContainer : MDColor.surface)
+                        .clipShape(RoundedRectangle(cornerRadius: 8))
+                        .overlay(RoundedRectangle(cornerRadius: 8).stroke(
+                            model.selectedPresentation == style ? MDColor.primary : MDColor.outline,
+                            lineWidth: 1
+                        ))
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(style.label + " visual style")
+                    .disabled(model.isWorking)
+                }
+            }
+            Text(model.selectedPresentation.detail)
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(MDColor.muted)
+                .fixedSize(horizontal: false, vertical: true)
         }
     }
 
@@ -228,10 +286,13 @@ struct ContentView: View {
                         .frame(maxWidth: .infinity)
                     }
                     .buttonStyle(ChipButtonStyle(selected: model.selectedLayout == layout))
+                    .disabled(model.isWorking)
                 }
             }
 
-            Text(model.selectedLayout.detail)
+            Text(model.selectedLayout == .auto && model.selectedPresentation == .editorial
+                ? "Stack for a clearly separate face and screen; otherwise keep the full frame."
+                : model.selectedLayout.detail)
                 .font(.system(size: 11, weight: .medium))
                 .foregroundStyle(MDColor.muted)
                 .fixedSize(horizontal: false, vertical: true)
@@ -293,7 +354,14 @@ struct ContentView: View {
                     .frame(maxWidth: .infinity)
             }
             .buttonStyle(TonalButtonStyle())
-            .disabled(model.clips.filter(\.isSelected).isEmpty || model.isWorking)
+            .disabled(!model.canExportSelected)
+
+            if !model.clips.isEmpty && !model.canExportSelected {
+                Text("Review and approve every selected cut before exporting.")
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(MDColor.muted)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
 
             Button {
                 model.chooseOutputDirectory()
@@ -378,10 +446,10 @@ struct ContentView: View {
     private var clipsHeader: some View {
         HStack(alignment: .center, spacing: 16) {
             VStack(alignment: .leading, spacing: 5) {
-                Text("Clip candidates")
+                Text("Review desk")
                     .font(.system(size: 26, weight: .bold))
                     .foregroundStyle(MDColor.onSurface)
-                Text("Whisper transcribes. Codex or Claude ranks. FFmpeg exports blurred-background clips with captions.")
+                Text("Inspect the actual cut and framing. Approve only the ones ready to share.")
                     .font(.system(size: 13))
                     .foregroundStyle(MDColor.muted)
                     .lineLimit(2)
@@ -390,7 +458,7 @@ struct ContentView: View {
             Spacer()
 
             MetadataPill(icon: "rectangle.on.rectangle", text: model.selectedRatio.label)
-            MetadataPill(icon: "checkmark.circle", text: "\(model.clips.filter(\.isSelected).count) selected")
+            MetadataPill(icon: "checkmark.circle", text: "\(model.clips.filter { $0.isSelected && model.isApproved($0) }.count)/\(model.clips.filter(\.isSelected).count) approved")
         }
         .padding(.horizontal, 24)
         .padding(.vertical, 18)
@@ -438,6 +506,8 @@ private struct ClipCard: View {
                 ))
                 .toggleStyle(.checkbox)
                 .labelsHidden()
+                .accessibilityLabel("Select \(clip.title)")
+                .disabled(model.isWorking)
                 .padding(.top, 2)
 
                 VStack(alignment: .leading, spacing: 8) {
@@ -464,6 +534,7 @@ private struct ClipCard: View {
                 .fixedSize(horizontal: false, vertical: true)
 
             HStack(spacing: 8) {
+                MetadataPill(icon: model.isApproved(clip) ? "checkmark.seal.fill" : "eye", text: model.isApproved(clip) ? "Approved" : "Review")
                 MetadataPill(icon: "clock", text: DurationFormatter.short(clip.start))
                 MetadataPill(icon: "timer", text: clip.displayDuration)
                 MetadataPill(icon: "tag", text: clip.theme)
@@ -475,9 +546,10 @@ private struct ClipCard: View {
                 Button {
                     onPreview(clip)
                 } label: {
-                    Label("Preview", systemImage: "play.circle")
+                    Label("Review", systemImage: "play.circle")
                 }
                 .buttonStyle(OutlineButtonStyle(compact: true))
+                .disabled(model.isWorking)
 
                 if let youtubeURL = clip.youtubeURL {
                     Button {
@@ -679,6 +751,7 @@ private struct YouTubeSection: View {
     @EnvironmentObject private var model: AppModel
     @ObservedObject var auth: YouTubeAuthManager
     @State private var showSchedule = false
+    @State private var confirmPublicUpload = false
     @State private var scheduleDate = Date().addingTimeInterval(3600)
     @State private var clientIDInput = ""
     @State private var clientSecretInput = ""
@@ -789,13 +862,19 @@ private struct YouTubeSection: View {
             }
 
             Button {
-                model.uploadSelected()
+                confirmPublicUpload = true
             } label: {
-                Label("Upload as Shorts", systemImage: "arrow.up.circle.fill")
+                Label("Publish approved Shorts…", systemImage: "arrow.up.circle.fill")
                     .frame(maxWidth: .infinity)
             }
             .buttonStyle(FilledButtonStyle())
             .disabled(uploadDisabled)
+            .confirmationDialog("Publish selected approved cuts on YouTube?", isPresented: $confirmPublicUpload) {
+                Button("Publish publicly", role: .destructive) { model.uploadSelected() }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text("This uploads the exact approved video files and makes them public.")
+            }
 
             Button {
                 showSchedule = true
@@ -839,7 +918,7 @@ private struct YouTubeSection: View {
     }
 
     private var uploadDisabled: Bool {
-        model.isWorking || model.clips.filter(\.isSelected).isEmpty
+        !model.canExportSelected
     }
 
     private func openSetupGuide() {
@@ -940,7 +1019,9 @@ private struct ClipPreviewSheet: View {
     let clip: ClipCandidate
     @Environment(\.dismiss) private var dismiss
     @State private var player: AVPlayer?
+    @State private var renderedPreview: ClipReviewPreview?
     @State private var rendering = true
+    @State private var rejectedApproval = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -950,12 +1031,12 @@ private struct ClipPreviewSheet: View {
                         .font(.system(size: 15, weight: .bold))
                         .foregroundStyle(MDColor.onSurface)
                         .lineLimit(1)
-                    Text("\(DurationFormatter.short(clip.start)) – \(DurationFormatter.short(clip.end)) · \(clip.displayDuration) · \(model.selectedRatio.label)")
+                    Text("\(DurationFormatter.short(clip.start)) – \(DurationFormatter.short(clip.end)) · \(clip.displayDuration) · \(model.selectedRatio.label) · \(model.selectedPresentation.label)")
                         .font(.system(size: 12))
                         .foregroundStyle(MDColor.muted)
                 }
                 Spacer()
-                Button("Done") { dismiss() }
+                Button("Close") { dismiss() }
                     .buttonStyle(OutlineButtonStyle(compact: true))
             }
             .padding(16)
@@ -965,15 +1046,41 @@ private struct ClipPreviewSheet: View {
                     .frame(minWidth: 360, minHeight: 480)
             } else {
                 VStack(spacing: 14) {
-                    ProgressView()
-                    Text(rendering ? "Rendering preview with captions…" : "Preview unavailable")
+                    if rendering { ProgressView() }
+                    else { Image(systemName: "exclamationmark.circle").font(.system(size: 24)) }
+                    Text(rendering ? "Rendering the exact cut…" : "Preview unavailable")
                         .font(.system(size: 13, weight: .medium))
                         .foregroundStyle(MDColor.muted)
                 }
                 .frame(maxWidth: .infinity, minHeight: 480)
             }
+            HStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(model.isApproved(clip) ? "Already approved" : "Check the demo, face, and captions")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(MDColor.onSurface)
+                    Text(rejectedApproval ? "Settings changed. Close and reopen review." : "Exports use this exact video.")
+                        .font(.system(size: 11))
+                        .foregroundStyle(MDColor.muted)
+                }
+                Spacer()
+                Button {
+                    guard let renderedPreview else { return }
+                    if model.approvePreview(renderedPreview) {
+                        dismiss()
+                    } else {
+                        rejectedApproval = true
+                    }
+                } label: {
+                    Label("Approve cut", systemImage: "checkmark")
+                }
+                .buttonStyle(FilledButtonStyle())
+                .disabled(renderedPreview == nil || rendering || rejectedApproval)
+            }
+            .padding(16)
+            .background(MDColor.surface)
         }
-        .frame(width: 440, height: 640)
+        .frame(width: 520, height: 720)
         .background(MDColor.canvas)
         .task { await load() }
         .onDisappear { player?.pause(); player = nil }
@@ -981,10 +1088,11 @@ private struct ClipPreviewSheet: View {
 
     private func load() async {
         rendering = true
-        let url = await model.composedPreviewURL(for: clip)
+        let preview = await model.composedPreview(for: clip)
         rendering = false
-        guard let url else { return }
-        let player = AVPlayer(url: url)
+        guard !Task.isCancelled, let preview else { return }
+        renderedPreview = preview
+        let player = AVPlayer(url: preview.url)
         self.player = player
         player.play()
     }

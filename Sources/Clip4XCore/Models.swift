@@ -69,7 +69,23 @@ public enum ExportLayout: String, CaseIterable, Identifiable, Sendable {
     }
 }
 
+/// Visual presets are explicit so an old render and a new editorial render
+/// can never be mistaken for one another.
+public enum PresentationStyle: String, CaseIterable, Identifiable, Sendable {
+    case editorial
+    case classic
+
+    public var id: String { rawValue }
+    public var label: String { self == .editorial ? "Editorial" : "Classic" }
+    public var detail: String {
+        self == .editorial
+            ? "Demo first, clean type, no persistent hook, no covered content."
+            : "Original blurred background, rounded demo card and sticky hook."
+    }
+}
+
 public struct StackStyle: Hashable, Sendable {
+    public var presentation: PresentationStyle
     public var faceBand: Double
     public var demoTopPadding: Int
     public var demoSidePadding: Int
@@ -81,8 +97,10 @@ public struct StackStyle: Hashable, Sendable {
         demoTopPadding: Int = 56,
         demoSidePadding: Int = 52,
         demoOverlap: Int = 96,
-        cornerRadius: Int = 32
+        cornerRadius: Int = 32,
+        presentation: PresentationStyle = .classic
     ) {
+        self.presentation = presentation
         self.faceBand = min(0.82, max(0.42, faceBand))
         self.demoTopPadding = PixelMath.even(max(16, demoTopPadding))
         self.demoSidePadding = PixelMath.even(max(16, demoSidePadding))
@@ -91,6 +109,12 @@ public struct StackStyle: Hashable, Sendable {
     }
 
     public static let talkingHead = StackStyle()
+    public static let editorial = StackStyle(faceBand: 0.42, presentation: .editorial)
+
+    public static func preset(_ presentation: PresentationStyle, faceBand: Double? = nil) -> StackStyle {
+        let defaultStyle = presentation == .editorial ? editorial : talkingHead
+        return StackStyle(faceBand: faceBand ?? defaultStyle.faceBand, presentation: presentation)
+    }
 }
 
 public struct ExportOptions: Hashable, Sendable {

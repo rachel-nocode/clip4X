@@ -11,6 +11,9 @@ final class AppModel: ObservableObject {
         .appendingPathComponent("Clip4X Exports")
     @Published var selectedRatio: ExportRatio = .vertical
     @Published var selectedLayout: ExportLayout = .auto
+    @Published var selectedPresentation: PresentationStyle = .editorial
+    @Published private var approvals: [ClipReviewKey: URL] = [:]
+    private var renderedPreviews: [ClipReviewKey: URL] = [:]
     @Published var rankerPreference: MomentRankerPreference = .auto
     @Published var clips: [ClipCandidate] = []
     @Published var isWorking = false
@@ -55,6 +58,8 @@ final class AppModel: ObservableObject {
     }
 
     func loadVideo(_ url: URL) {
+        approvals.removeAll()
+        renderedPreviews.removeAll()
         sourceURL = url
         clips = []
         transcriptCount = 0
@@ -66,6 +71,8 @@ final class AppModel: ObservableObject {
         guard sourceURL != nil, !isWorking else { return }
         isWorking = true
         progress = nil
+        approvals.removeAll()
+        renderedPreviews.removeAll()
         clips = []
         transcriptCount = 0
 
@@ -148,8 +155,50 @@ final class AppModel: ObservableObject {
         appendLog("Clip candidates: \(clips.count)")
     }
 
+    var exportOptions: ExportOptions {
+        ExportOptions(ratio: selectedRatio, layout: selectedLayout, style: .preset(selectedPresentation))
+    }
+
+    private func reviewKey(for clip: ClipCandidate) -> ClipReviewKey? {
+        guard let sourceURL else { return nil }
+        return ClipReviewKey(sourceURL: sourceURL, clip: clip, options: exportOptions)
+    }
+
+    private func approvedPreview(for clip: ClipCandidate) -> URL? {
+        guard let key = reviewKey(for: clip),
+              let url = approvals[key],
+              fileManager.fileExists(atPath: url.path) else { return nil }
+        return url
+    }
+
+    func isApproved(_ clip: ClipCandidate) -> Bool {
+        approvedPreview(for: clip) != nil
+    }
+
+    var canExportSelected: Bool {
+        let selected = clips.filter(\.isSelected)
+        return !isWorking && !selected.isEmpty && selected.allSatisfy { isApproved($0) }
+    }
+
+    func approvePreview(_ preview: ClipReviewPreview) -> Bool {
+        guard let clip = clips.first(where: { $0.id == preview.key.clipID }),
+              reviewKey(for: clip) == preview.key,
+              renderedPreviews[preview.key] == preview.url,
+              fileManager.fileExists(atPath: preview.url.path) else {
+            status = "The cut or framing changed. Review the new preview first."
+            return false
+        }
+        approvals[preview.key] = preview.url
+        status = "Approved: \(clip.title)"
+        return true
+    }
+
     func exportSelected() {
-        guard let sourceURL else { return }
+        guard let sourceURL, !isWorking else { return }
+        guard canExportSelected else {
+            status = "Preview and approve every selected cut before export."
+            return
+        }
         let selectedClips = clips.filter(\.isSelected)
         guard !selectedClips.isEmpty else {
             status = "Select at least one clip."
@@ -163,15 +212,11 @@ final class AppModel: ObservableObject {
                 let exportRoot = exportRoot(for: sourceURL)
                 try fileManager.createDirectory(at: exportRoot, withIntermediateDirectories: true)
 
-                let tempDirectory = try makeWorkDirectory()
-
                 for (index, clip) in selectedClips.enumerated() {
                     status = "Exporting \(clip.title) (\(index + 1) of \(selectedClips.count))"
                     let outputURL = try await exportClip(
                         clip,
-                        sourceURL: sourceURL,
-                        exportRoot: exportRoot,
-                        tempDirectory: tempDirectory
+                        exportRoot: exportRoot
                     )
                     progress = Double(index + 1) / Double(selectedClips.count)
                     appendLog("Exported \(outputURL.path)")
@@ -188,65 +233,57 @@ final class AppModel: ObservableObject {
         }
     }
 
-    /// Exports one clip with FFmpeg, records its URL, and returns it. Reuses the
-    /// already-exported file when present (so upload can skip re-rendering).
+    /// Copy the exact reviewed bytes rather than render again with settings that
+    /// may differ. Use a unique destination and never overwrite another cut.
     private func exportClip(
         _ clip: ClipCandidate,
-        sourceURL: URL,
-        exportRoot: URL,
-        tempDirectory: URL
+        exportRoot: URL
     ) async throws -> URL {
-        if let existing = reusableExportURL(for: clip) {
-            return existing
+        guard let approved = approvedPreview(for: clip) else {
+            throw Clip4XError.exportFailed("Review and approve this cut first.")
         }
-        let pipeline = try await ClipPipeline.make()
-        let sourceSize = try await pipeline.mediaTools.probeVideoSize(videoURL: sourceURL)
         let baseName = ClipFileName.clipFile(title: clip.title, start: clip.start)
-        let outputURL = exportRoot.appendingPathComponent(baseName).appendingPathExtension("mp4")
-        try await pipeline.exportClip(
-            videoURL: sourceURL,
-            clip: clip,
-            sourceSize: sourceSize,
-            options: ExportOptions(ratio: selectedRatio, layout: selectedLayout),
-            destinationURL: outputURL,
-            workDirectory: tempDirectory
-        )
+        let outputURL = exportRoot
+            .appendingPathComponent(baseName + "-" + String(UUID().uuidString.prefix(8)))
+            .appendingPathExtension("mp4")
+        try fileManager.copyItem(at: approved, to: outputURL)
         markExported(clipID: clip.id, url: outputURL)
         return outputURL
     }
 
-    /// Returns a fully-composed clip (blur-fill, hook title, captions) for
-    /// preview. Reuses the exported file if it matches the current framing,
-    /// otherwise renders into a cached temp folder. The filename encodes ratio
-    /// and layout so switching format re-renders rather than serving a stale preview.
-    func composedPreviewURL(for clip: ClipCandidate) async -> URL? {
-        guard let sourceURL else { return nil }
-        if let existing = reusableExportURL(for: clip) {
-            return existing
+    /// A preview is the actual full-quality export, not a mock or source video.
+    /// Each source/clip/settings combination gets its own unique cache file.
+    func composedPreview(for clip: ClipCandidate) async -> ClipReviewPreview? {
+        guard !isWorking, let sourceURL, let key = reviewKey(for: clip) else { return nil }
+        if let cached = renderedPreviews[key], fileManager.fileExists(atPath: cached.path) {
+            return ClipReviewPreview(key: key, url: cached)
         }
         do {
-            let pipeline = try await ClipPipeline.make()
+            let pipeline = try await ClipPipeline.make(requireWhisper: false)
             let sourceSize = try await pipeline.mediaTools.probeVideoSize(videoURL: sourceURL)
-            let previewDir = fileManager.temporaryDirectory.appendingPathComponent("clip4x-preview")
-            try fileManager.createDirectory(at: previewDir, withIntermediateDirectories: true)
-
-            let baseName = ClipFileName.safe(
-                "\(ClipFileName.timecode(clip.start))-\(clip.title)-\(ClipFileName.layoutFolder(ratio: selectedRatio, layout: selectedLayout))"
-            )
-            let outputURL = previewDir.appendingPathComponent(baseName).appendingPathExtension("mp4")
-            if fileManager.fileExists(atPath: outputURL.path) {
-                return outputURL
-            }
-
+            let workDirectory = try makeWorkDirectory()
+            let outputURL = workDirectory.appendingPathComponent("review.mp4")
             try await pipeline.exportClip(
                 videoURL: sourceURL,
                 clip: clip,
                 sourceSize: sourceSize,
-                options: ExportOptions(ratio: selectedRatio, layout: selectedLayout),
+                options: key.options,
                 destinationURL: outputURL,
-                workDirectory: previewDir.appendingPathComponent(baseName + "-work")
+                workDirectory: workDirectory
             )
-            return outputURL
+            let inspection = try await pipeline.mediaTools.inspectMedia(videoURL: outputURL)
+            let expected = key.options.ratio.outputSize
+            guard inspection.width == expected.width,
+                  inspection.height == expected.height,
+                  inspection.videoCodec?.lowercased() == "h264",
+                  inspection.audioCodec?.lowercased() == "aac",
+                  abs(inspection.duration - clip.duration) < 0.75 else {
+                throw Clip4XError.exportFailed("Preview failed resolution, H.264/AAC codec, or duration checks.")
+            }
+            guard !Task.isCancelled, reviewKey(for: clip) == key,
+                  clips.contains(where: { $0.id == clip.id }) else { return nil }
+            renderedPreviews[key] = outputURL
+            return ClipReviewPreview(key: key, url: outputURL)
         } catch {
             appendLog("Preview render failed: \(error.localizedDescription)")
             return nil
@@ -271,10 +308,14 @@ final class AppModel: ObservableObject {
         appendLog("Disconnected from YouTube")
     }
 
-    /// Exports (if needed) and uploads all selected clips as Shorts.
+    /// Copies and uploads the exact approved previews as Shorts.
     /// When `schedule` is set, the videos publish privately at that time.
     func uploadSelected(schedule: Date? = nil) {
-        guard let sourceURL else { return }
+        guard let sourceURL, !isWorking else { return }
+        guard canExportSelected else {
+            status = "Preview and approve every selected cut before upload."
+            return
+        }
         guard youtubeAuth.isConnected else {
             status = "Connect YouTube first."
             return
@@ -291,7 +332,6 @@ final class AppModel: ObservableObject {
             do {
                 let exportRoot = exportRoot(for: sourceURL)
                 try fileManager.createDirectory(at: exportRoot, withIntermediateDirectories: true)
-                let tempDirectory = try makeWorkDirectory()
                 let uploader = YouTubeUploader()
                 let total = Double(selectedClips.count)
 
@@ -299,9 +339,7 @@ final class AppModel: ObservableObject {
                     status = "Preparing \(clip.title) (\(index + 1) of \(selectedClips.count))"
                     let fileURL = try await exportClip(
                         clip,
-                        sourceURL: sourceURL,
-                        exportRoot: exportRoot,
-                        tempDirectory: tempDirectory
+                        exportRoot: exportRoot
                     )
 
                     let token = try await youtubeAuth.validToken()
@@ -378,14 +416,7 @@ final class AppModel: ObservableObject {
         outputDirectory
             .appendingPathComponent(sourceURL.deletingPathExtension().lastPathComponent)
             .appendingPathComponent(ClipFileName.layoutFolder(ratio: selectedRatio, layout: selectedLayout))
-    }
-
-    private func reusableExportURL(for clip: ClipCandidate) -> URL? {
-        guard let existing = clip.exportURL,
-              fileManager.fileExists(atPath: existing.path),
-              ClipFileName.matchesLayoutFolder(existing, ratio: selectedRatio, layout: selectedLayout)
-        else { return nil }
-        return existing
+            .appendingPathComponent(selectedPresentation.rawValue)
     }
 
     private func markExported(clipID: UUID, url: URL) {

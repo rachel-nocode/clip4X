@@ -33,6 +33,38 @@ Clipping runs entirely on your machine. Uploading is optional through YouTube or
 - **Post to YouTube Shorts** directly — connect your account via OAuth, upload now or schedule.
 - Exports land in `~/Desktop/Clip4X Exports` by default (configurable in-app).
 
+## Editorial review desk (revival)
+
+The macOS app defaults to **Editorial**, a restrained demo-first layout for
+creator tutorials and Shorts. The complete screen and face regions fit into
+separate panels (no forced zoom); captions use a separate lower matte band to
+avoid covering the product, face, or typical player controls. Uncertain Auto
+framing keeps the full source, and Face/Stack/Fit remain explicit choices.
+Classic keeps the original blurred style and sticky hook.
+
+1. Drop one of your own recordings and select **Find Clips**.
+2. Choose **Editorial**, the format and framing.
+3. Use **Review** to play a fully rendered cut, then **Approve cut** only if
+   the screen, voice, timing and text are correct. Unselect anything you do not want.
+4. **Export Selected** copies the exact reviewed video without re-rendering.
+   Every selected cut must be approved; changed source or render settings
+   invalidate earlier approvals. Publishing is separate, explicit and opt-in.
+
+The app checks the actual render's dimensions, H.264 and duration before review.
+No auto-posting or media download is required for local footage. For automated
+terminal workflows, keep the existing explicit export/schedule workflow and
+preview before choosing to publish:
+
+```sh
+swift run clip4x -- frame talk.mov --style editorial --layout stack --at 8 --out /tmp/preview.png
+swift run clip4x -- run talk.mov --style editorial --layout auto --out ~/Movies/Shorts
+# workflow accepts the same --style, --face, --demo and --face-band switches
+```
+
+The terminal default remains Classic for older scripts. Source analyses use a
+transcript; the ranking model cannot see the video. Always review real footage
+before publishing.
+
 ## Post to YouTube (optional)
 
 Clip4X can upload exported clips straight to YouTube as Shorts, immediately or on a

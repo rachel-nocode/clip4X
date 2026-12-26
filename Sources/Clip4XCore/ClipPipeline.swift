@@ -147,7 +147,7 @@ public struct ClipPipeline: Sendable {
                 }
                 return ranked.isEmpty
                     ? (fallbackClips, nil)
-                    : (Array(ranked.prefix(maxClips)), rankerProvider.name)
+                    : (Array(ranked.sorted { $0.score > $1.score }.prefix(maxClips)).sorted { $0.start < $1.start }, rankerProvider.name)
             } catch {
                 if !rankerFallbackAllowed { throw error }
                 return (fallbackClips, nil)
@@ -183,7 +183,8 @@ public struct ClipPipeline: Sendable {
                 clip: clip,
                 ratio: options.ratio,
                 destinationDirectory: workDirectory.appendingPathComponent("overlays-\(clip.id.uuidString)"),
-                layout: resolved
+                layout: resolved,
+                style: options.style
             )
         } else {
             overlays = []
@@ -194,7 +195,8 @@ public struct ClipPipeline: Sendable {
             ratio: options.ratio,
             overlays: overlays,
             destinationURL: destinationURL,
-            layout: resolved
+            layout: resolved,
+            style: options.style
         )
     }
 
@@ -223,7 +225,8 @@ public struct ClipPipeline: Sendable {
             at: start,
             ratio: options.ratio,
             destinationURL: destinationURL,
-            layout: resolved
+            layout: resolved,
+            style: options.style
         )
         return scene
     }

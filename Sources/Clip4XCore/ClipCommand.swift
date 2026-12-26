@@ -16,6 +16,7 @@ public struct ClipInvocation: Equatable, Sendable {
     public var json: Bool
     public var outputPath: String?
     public var layout: ExportLayout
+    public var presentation: PresentationStyle
     public var ratio: ExportRatio
     public var start: Double?
     public var end: Double?
@@ -42,6 +43,7 @@ public struct ClipInvocation: Equatable, Sendable {
         json: Bool = false,
         outputPath: String? = nil,
         layout: ExportLayout = .auto,
+        presentation: PresentationStyle = .classic,
         ratio: ExportRatio = .vertical,
         start: Double? = nil,
         end: Double? = nil,
@@ -67,6 +69,7 @@ public struct ClipInvocation: Equatable, Sendable {
         self.json = json
         self.outputPath = outputPath
         self.layout = layout
+        self.presentation = presentation
         self.ratio = ratio
         self.start = start
         self.end = end
@@ -108,7 +111,7 @@ public struct ClipInvocation: Equatable, Sendable {
         ExportOptions(
             ratio: ratio,
             layout: layout,
-            style: StackStyle(faceBand: faceBand ?? 0.66),
+            style: StackStyle.preset(presentation, faceBand: faceBand),
             faceOverride: face,
             demoOverride: demo,
             captions: captions
@@ -147,6 +150,7 @@ public struct ClipInvocation: Equatable, Sendable {
            clip4x run talk.mov --layout stack --out ~/Desktop/Clip4X\\ Exports
 
     Options:
+      --style editorial|classic    Clean demo-first or original look (CLI default: classic)
       --layout auto|stack|face|fit
       --ratio 9:16|1:1
       --out PATH
@@ -262,6 +266,11 @@ public enum ClipCommand {
                 throw Clip4XError.invalidMedia("Layout must be auto, stack, face, or fit.")
             }
             invocation.layout = layout
+        case "style":
+            guard let presentation = PresentationStyle(rawValue: resolved.lowercased()) else {
+                throw Clip4XError.invalidMedia("Style must be editorial or classic.")
+            }
+            invocation.presentation = presentation
         case "ratio":
             guard let ratio = ExportRatio.parse(resolved) else {
                 throw Clip4XError.invalidMedia("Ratio must be 9:16 or 1:1.")
@@ -308,7 +317,7 @@ public enum ClipCommand {
     }
 
     private static func number(_ raw: String, flag: String) throws -> Double {
-        guard let value = Double(raw) else {
+        guard let value = Double(raw), value.isFinite else {
             throw Clip4XError.invalidMedia(" --\(flag) needs a number. Got '\(raw)'.")
         }
         return value

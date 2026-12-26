@@ -39,6 +39,7 @@ public struct NormalizedRect: Hashable, Codable, Sendable {
               let y = Double(parts[1]),
               let width = Double(parts[2]),
               let height = Double(parts[3]),
+              x.isFinite, y.isFinite, width.isFinite, height.isFinite,
               width > 0,
               height > 0
         else {
@@ -191,10 +192,15 @@ public struct ScenePlan: Hashable, Sendable {
         case .stack:
             return stackLayout(style: style)
         case .auto:
-            if face != nil, demoDetected {
-                return stackLayout(style: style)
+            if let face, let demo, demoDetected {
+                if style.presentation == .classic || face.overlapRatio(with: demo) < 0.20 {
+                    return stackLayout(style: style)
+                }
             }
-            if face != nil {
+            // A demo may be present even when OCR/rectangle detection missed it.
+            // Editorial Auto preserves the full source rather than making an
+            // irreversible face-only guess; reviewers can explicitly choose Face.
+            if style.presentation == .classic, face != nil {
                 return .face(faceCrop(targetAspect: ratio.aspectRatio))
             }
             return .fit
@@ -207,8 +213,14 @@ public struct ScenePlan: Hashable, Sendable {
     }
 
     private func stackLayout(style: StackStyle) -> ResolvedLayout {
-        let faceRect = (face ?? NormalizedRect(x: 0.18, y: 0.38, width: 0.64, height: 0.58)).paddedForFace()
-        let demoRect = demo ?? NormalizedRect.fallbackDemo(aroundFace: face ?? faceRect)
+        let detectedFace = face ?? NormalizedRect(x: 0.18, y: 0.38, width: 0.64, height: 0.58)
+        let demoRect = demo ?? NormalizedRect.fallbackDemo(aroundFace: detectedFace)
+        let paddedFace = detectedFace.paddedForFace()
+        // Editorial's non-overlapping panels should not bring the screen into
+        // the speaker box. If padding collides with the demo, keep the face box.
+        let faceRect = style.presentation == .editorial && paddedFace.overlapRatio(with: demoRect) >= 0.20
+            ? detectedFace.inset(by: -0.015)
+            : paddedFace
         return .stack(
             face: faceRect.cropPlan(in: sourceSize),
             demo: demoRect.cropPlan(in: sourceSize),

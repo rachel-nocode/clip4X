@@ -1,7 +1,18 @@
 import Foundation
 
 public enum CompositionFilter {
-    public static func baseGraph(ratio: ExportRatio, layout: ResolvedLayout) -> [String] {
+    public static func baseGraph(
+        ratio: ExportRatio, layout: ResolvedLayout, style: StackStyle = .talkingHead
+    ) -> [String] {
+        // Stack carries its chosen style itself. Fit/face receive it explicitly.
+        let presentation: PresentationStyle = if case let .stack(_, _, stackStyle) = layout {
+            stackStyle.presentation
+        } else {
+            style.presentation
+        }
+        if presentation == .editorial {
+            return editorialGraph(ratio: ratio, layout: layout, style: style)
+        }
         let size = ratio.outputSize
         switch layout {
         case .fit:
@@ -10,6 +21,38 @@ public enum CompositionFilter {
             return fitGraph(size: size, crop: crop)
         case let .stack(face, demo, style):
             return stackGraph(size: size, face: face, demo: demo, style: style)
+        }
+    }
+
+    private static func editorialGraph(
+        ratio: ExportRatio, layout: ResolvedLayout, style: StackStyle
+    ) -> [String] {
+        let size = ratio.outputSize
+        // The content is scaled to fit, not zoomed or clipped to make it fill.
+        // Captions occupy a separate matte lane; reserve more space on the right
+        // for Shorts/Reels/TikTok player controls.
+        func panel(_ region: CropPlan, crop: CropPlan? = nil) -> String {
+            let source = crop.map { "\($0.ffmpegFilter)," } ?? ""
+            return source + "scale=\(region.width):\(region.height):force_original_aspect_ratio=decrease:force_divisible_by=2,setsar=1,pad=\(region.width):\(region.height):(ow-iw)/2:(oh-ih)/2:color=0x101317"
+        }
+        func matte(_ region: CropPlan) -> String {
+            "pad=\(size.width):\(size.height):\(region.x):\(region.y):color=0x101317"
+        }
+
+        switch layout {
+        case let .stack(face, demo, stackStyle):
+            let geometry = EditorialGeometry(ratio: ratio, faceBand: stackStyle.faceBand)
+            let packed = geometry.packedStack(faceCrop: face, demoCrop: demo)
+            return [
+                "[0:v]split=2[face][demo]",
+                "[demo]\(panel(packed.demo, crop: demo)),\(matte(packed.demo))[base]",
+                "[face]\(panel(packed.face, crop: face))[facev]",
+                "[base][facev]overlay=\(packed.face.x):\(packed.face.y),setsar=1[v0]"
+            ]
+        case .fit, .face:
+            let geometry = EditorialGeometry(ratio: ratio, faceBand: style.faceBand)
+            let crop: CropPlan? = if case let .face(faceCrop) = layout { faceCrop } else { nil }
+            return ["[0:v]\(panel(geometry.content, crop: crop)),\(matte(geometry.content)),setsar=1[v0]"]
         }
     }
 

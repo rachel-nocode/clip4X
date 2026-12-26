@@ -39,3 +39,12 @@ import Testing
         #expect(overlap < min(previous.duration, current.duration) * 0.6)
     }
 }
+
+
+@Test func detectorNeverFallsBackToAnEntireLongRecording() {
+    let detector = ClipMomentDetector(maxDuration: 62)
+    let result = detector.detect(in: [
+        TranscriptSegment(start: 0, end: 180, text: "Coarse transcript without usable boundaries.")
+    ], sourceDuration: 180)
+    #expect(result.isEmpty)
+}

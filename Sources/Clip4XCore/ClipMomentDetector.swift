@@ -12,7 +12,12 @@ public struct ClipMomentDetector: Sendable {
     }
 
     public func detect(in segments: [TranscriptSegment], sourceDuration: Double) -> [ClipCandidate] {
-        let ordered = segments.sorted { $0.start < $1.start }
+        guard sourceDuration.isFinite, sourceDuration > 0, maxClips > 0 else { return [] }
+        let ordered = segments.filter {
+            $0.start.isFinite && $0.end.isFinite && $0.end > max(0, $0.start)
+                && $0.start < sourceDuration
+                && !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        }.sorted { $0.start < $1.start }
         guard !ordered.isEmpty else { return [] }
 
         var candidates: [ClipCandidate] = []
@@ -38,7 +43,7 @@ public struct ClipMomentDetector: Sendable {
             guard duration >= 8, duration <= maxDuration + 4 else { continue }
 
             let text = window.map(\.text).joined(separator: " ")
-            let score = scoreWindow(text: text, duration: duration, startsStrong: startsStrong(text))
+            let score = scoreWindow(text: text, duration: duration, startsStrong: startsStrong(text), completeEnd: !shouldExtendAfter(last.text))
             let keywords = topKeywords(in: text, limit: 3)
             let theme = keywords.isEmpty ? "general" : keywords.joined(separator: ", ")
             let title = hookTitle(from: text, fallback: theme)
@@ -52,7 +57,7 @@ public struct ClipMomentDetector: Sendable {
                 end: end,
                 score: score,
                 transcript: window,
-                isSelected: candidates.count < 4
+                isSelected: false
             ))
         }
 
@@ -62,21 +67,27 @@ public struct ClipMomentDetector: Sendable {
         }
 
         var picked: [ClipCandidate] = []
-        for candidate in ranked {
+        for var candidate in ranked {
             guard picked.allSatisfy({ overlapRatio($0, candidate) < 0.45 }) else { continue }
+            candidate.isSelected = picked.count < 4
             picked.append(candidate)
             if picked.count == maxClips { break }
         }
 
         if picked.isEmpty, let first = ordered.first, let last = ordered.last {
+            let start = max(0, first.start)
+            let end = min(sourceDuration, last.end)
+            // Never send a several-minute recording as a "Short" simply because
+            // a coarse transcript lacked usable boundaries.
+            guard end > start, end - start <= maxDuration + 4 else { return [] }
             let window = ordered
             let text = window.map(\.text).joined(separator: " ")
             return [ClipCandidate(
                 title: hookTitle(from: text, fallback: "clip"),
                 theme: topKeywords(in: text, limit: 3).joined(separator: ", "),
                 reason: "Best available continuous section.",
-                start: first.start,
-                end: min(sourceDuration, last.end),
+                start: start,
+                end: end,
                 score: 50,
                 transcript: window,
                 isSelected: true
@@ -86,7 +97,7 @@ public struct ClipMomentDetector: Sendable {
         return picked.sorted { $0.start < $1.start }
     }
 
-    private func scoreWindow(text: String, duration: Double, startsStrong: Bool) -> Int {
+    private func scoreWindow(text: String, duration: Double, startsStrong: Bool, completeEnd: Bool) -> Int {
         let lower = normalized(text)
         var score = 40
 
@@ -103,6 +114,7 @@ public struct ClipMomentDetector: Sendable {
         if lower.contains("you") { score += 6 }
         if lower.contains("because") { score += 5 }
         if startsStrong { score += 10 }
+        if completeEnd { score += 8 } else { score -= 10 }
 
         let idealDuration = 38.0
         let distance = abs(duration - idealDuration)
@@ -116,7 +128,7 @@ public struct ClipMomentDetector: Sendable {
     }
 
     private func startsStrong(_ text: String) -> Bool {
-        let lower = normalized(text)
+        let lower = text.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
         return [
             "if you", "here's", "here is", "this is", "i found",
             "the fastest", "the easiest", "stop", "you can"

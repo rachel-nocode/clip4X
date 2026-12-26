@@ -4,17 +4,26 @@ public struct WorkflowOptions: Sendable {
     public var layout: ExportLayout
     public var maxClips: Int
     public var captions: Bool
+    public var style: StackStyle
+    public var faceOverride: NormalizedRect?
+    public var demoOverride: NormalizedRect?
     public var rankerPreference: MomentRankerPreference
 
     public init(
         layout: ExportLayout = .stack,
         maxClips: Int = 8,
         captions: Bool = true,
+        style: StackStyle = .talkingHead,
+        faceOverride: NormalizedRect? = nil,
+        demoOverride: NormalizedRect? = nil,
         rankerPreference: MomentRankerPreference = .auto
     ) {
         self.layout = layout
         self.maxClips = max(1, min(8, maxClips))
         self.captions = captions
+        self.style = style
+        self.faceOverride = faceOverride
+        self.demoOverride = demoOverride
         self.rankerPreference = rankerPreference
     }
 }
@@ -115,7 +124,11 @@ public struct WorkflowRunner: Sendable {
         var layouts: [String: WorkflowLayoutArtifact] = [:]
         var metadata: [String: WorkflowClipMetadata] = [:]
         var rendered: [WorkflowRenderedClip] = []
-        let exportOptions = ExportOptions(ratio: .vertical, layout: options.layout, captions: options.captions)
+        let exportOptions = ExportOptions(
+            ratio: .vertical, layout: options.layout, style: options.style,
+            faceOverride: options.faceOverride, demoOverride: options.demoOverride,
+            captions: options.captions
+        )
 
         for (index, clip) in analysis.clips.enumerated() {
             onStatus?("Rendering \(index + 1)/\(analysis.clips.count): \(clip.title)")

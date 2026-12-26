@@ -86,6 +86,9 @@ struct Clip4XCLI {
                 layout: invocation.layout,
                 maxClips: invocation.maxClips,
                 captions: invocation.captions,
+                style: invocation.exportOptions.style,
+                faceOverride: invocation.face,
+                demoOverride: invocation.demo,
                 rankerPreference: invocation.rankerPreference
             )
         ) { message in

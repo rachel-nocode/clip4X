@@ -19,16 +19,19 @@ public enum CaptionTimeline {
         clipStart: Double,
         clipEnd: Double,
         maxWords: Int = 6,
-        maxCharacters: Int = 28
+        maxCharacters: Int = 28,
+        maxGap: Double = 0.55
     ) -> [CaptionCard] {
+        guard clipStart.isFinite, clipEnd.isFinite, clipEnd > clipStart else { return [] }
         let selected = words
-            .filter { $0.end > clipStart && $0.start < clipEnd && !$0.word.isEmpty }
+            .filter { $0.start.isFinite && $0.end.isFinite && $0.end > $0.start && $0.end > clipStart && $0.start < clipEnd && !$0.word.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
             .sorted { $0.start < $1.start }
         var groups: [[TranscriptWord]] = []
         var current: [TranscriptWord] = []
         for word in selected {
             let candidate = (current.map(\.word) + [word.word]).joined(separator: " ")
-            if !current.isEmpty && (current.count >= maxWords || candidate.count > maxCharacters) {
+            if let previous = current.last,
+               current.count >= maxWords || candidate.count > maxCharacters || word.start - previous.end > maxGap {
                 groups.append(current)
                 current = []
             }
@@ -48,12 +51,9 @@ public enum CaptionTimeline {
             return CaptionCard(start: start, end: end, text: group.map(\.word).joined(separator: " "))
         }
         for index in cards.indices.dropLast() {
-            cards[index].end = max(
-                cards[index].start + 0.08,
-                min(cards[index].end, cards[index + 1].start - 0.01)
-            )
+            cards[index].end = min(cards[index].end, cards[index + 1].start - 0.01)
         }
-        return cards
+        return cards.filter { $0.end > $0.start }
     }
 }
 
@@ -64,24 +64,81 @@ public struct CaptionOverlayRenderer: Sendable {
         clip: ClipCandidate,
         ratio: ExportRatio,
         destinationDirectory: URL,
-        layout: ResolvedLayout = .fit
+        layout: ResolvedLayout = .fit,
+        style: StackStyle = .talkingHead
     ) throws -> [TimedOverlay] {
         try FileManager.default.createDirectory(at: destinationDirectory, withIntermediateDirectories: true)
 
         var overlays: [TimedOverlay] = []
-        // Hook title stays pinned (sticky) for the entire clip. Stack layout sits it
-        // in the face/demo junction so it does not cover the window being shown.
-        let hookURL = destinationDirectory.appendingPathComponent("hook-\(clip.id.uuidString).png")
-        try renderHook(text: clip.title, ratio: ratio, layout: layout, destinationURL: hookURL)
-        overlays.append(TimedOverlay(url: hookURL, start: 0, end: clip.duration))
+        if style.presentation == .classic {
+            // Preserve the original sticky hook for existing Classic projects.
+            let hookURL = destinationDirectory.appendingPathComponent("hook-\(clip.id.uuidString).png")
+            try renderHook(text: clip.title, ratio: ratio, layout: layout, destinationURL: hookURL)
+            overlays.append(TimedOverlay(url: hookURL, start: 0, end: clip.duration))
+        }
 
-        for (index, caption) in captionChunks(for: clip).enumerated() {
+        for (index, caption) in captionChunks(for: clip, editorial: style.presentation == .editorial).enumerated() {
             let captionURL = destinationDirectory.appendingPathComponent("caption-\(clip.id.uuidString)-\(index).png")
-            try renderCaption(text: caption.text, ratio: ratio, layout: layout, destinationURL: captionURL)
+            if style.presentation == .editorial {
+                try renderEditorialCaption(text: caption.text, ratio: ratio, style: style, destinationURL: captionURL)
+            } else {
+                try renderCaption(text: caption.text, ratio: ratio, layout: layout, destinationURL: captionURL)
+            }
             overlays.append(TimedOverlay(url: captionURL, start: caption.start, end: caption.end))
         }
 
         return overlays
+    }
+
+    private func renderEditorialCaption(
+        text: String, ratio: ExportRatio, style: StackStyle, destinationURL: URL
+    ) throws {
+        let size = ratio.outputSize
+        let canvas = CGSize(width: size.width, height: size.height)
+        let lane = EditorialGeometry(ratio: ratio, faceBand: style.faceBand).captions
+        // FFmpeg uses top-left coordinates; AppKit draws PNG content bottom-up.
+        let rect = CGRect(
+            x: CGFloat(lane.x + 12),
+            y: CGFloat(size.height - lane.y - lane.height),
+            width: CGFloat(lane.width - 24),
+            height: CGFloat(lane.height)
+        )
+        try drawPNG(size: canvas, url: destinationURL) { _ in
+            let paragraph = NSMutableParagraphStyle()
+            paragraph.alignment = .center
+            paragraph.lineBreakMode = .byWordWrapping
+            var fontSize: CGFloat = ratio == .vertical ? 52 : 46
+            func attributed(_ size: CGFloat) -> NSAttributedString {
+                NSAttributedString(string: text, attributes: [
+                    .font: NSFont.systemFont(ofSize: size, weight: .semibold),
+                    .foregroundColor: NSColor(red: 0.94, green: 0.95, blue: 0.96, alpha: 1),
+                    .paragraphStyle: paragraph
+                ])
+            }
+            var string = attributed(fontSize)
+            var bounds = string.boundingRect(
+                with: CGSize(width: rect.width, height: 10_000),
+                options: [.usesLineFragmentOrigin, .usesFontLeading]
+            )
+            while bounds.height > rect.height - 12 && fontSize > 24 {
+                fontSize -= 2
+                string = attributed(fontSize)
+                bounds = string.boundingRect(
+                    with: CGSize(width: rect.width, height: 10_000),
+                    options: [.usesLineFragmentOrigin, .usesFontLeading]
+                )
+            }
+            // Clip inside the dedicated caption lane even on pathological input.
+            NSGraphicsContext.saveGraphicsState()
+            NSBezierPath(rect: rect).addClip()
+            string.draw(with: CGRect(
+                x: rect.minX,
+                y: rect.midY - ceil(bounds.height) / 2,
+                width: rect.width,
+                height: ceil(bounds.height) + 4
+            ), options: [.usesLineFragmentOrigin, .usesFontLeading])
+            NSGraphicsContext.restoreGraphicsState()
+        }
     }
 
     private func renderHook(text: String, ratio: ExportRatio, layout: ResolvedLayout, destinationURL: URL) throws {
@@ -256,11 +313,13 @@ public struct CaptionOverlayRenderer: Sendable {
         try png.write(to: url)
     }
 
-    private func captionChunks(for clip: ClipCandidate) -> [(start: Double, end: Double, text: String)] {
+    private func captionChunks(for clip: ClipCandidate, editorial: Bool) -> [(start: Double, end: Double, text: String)] {
         let wordCards = CaptionTimeline.cards(
             words: clip.transcript.flatMap(\.words),
             clipStart: clip.start,
-            clipEnd: clip.end
+            clipEnd: clip.end,
+            maxWords: editorial ? 7 : 6,
+            maxCharacters: editorial ? 42 : 28
         )
         if !wordCards.isEmpty {
             return wordCards.map { ($0.start, $0.end, $0.text) }
