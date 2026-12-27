@@ -7,7 +7,7 @@ enum StudioCommand {
     clip4x studio — local recording and review workspace
 
       create PROJECT VIDEO [--title TEXT] [--demo X,Y,W,H] [--face X,Y,W,H]
-                           [--transcript JSON | --model /path/to/trusted.pt]
+                           [--transcript JSON | --model /path/to/trusted.pt] [--no-ocr]
       show PROJECT [--json]
       edit PROJECT [--cut N] OPTION VALUE ...
       review PROJECT [--cut N]
@@ -20,6 +20,8 @@ enum StudioCommand {
       --new-short N           Create a separate cut from a select
       --trim INDEX,IN,OUT     Source in/out, exclusive end
       --range IN,OUT          Append a source range
+      --short IN,OUT          Start a new vertical edit from a source range
+      --restore source        Restore the complete recording in this cut
       --move FROM,TO          Reorder clips
       --split TIME            Blade at a timeline position
       --remove INDEX          Ripple-delete a clip
@@ -58,7 +60,7 @@ enum StudioCommand {
         var flags = Set<String>()
         while !args.isEmpty {
             let flag = args.removeFirst()
-            if ["--all", "--json"].contains(flag) {
+            if ["--all", "--json", "--no-ocr"].contains(flag) {
                 flags.insert(flag)
             } else {
                 guard flag.hasPrefix("--"), !args.isEmpty else {
@@ -79,11 +81,13 @@ enum StudioCommand {
             let demo = try take("--demo").map(NormalizedRect.pin)
             let face = try take("--face").map(NormalizedRect.pin)
             let title = take("--title")
+            let readScreenText = flags.remove("--no-ocr") == nil
             var speech = StudioSpeech.none
             if let json = take("--transcript") { speech = .json(path(json)) }
             else if let model = take("--model") { speech = .localWhisperModel(path(model)) }
             try done()
-            let p = try await store.create(source: path(video), title: title, demo: demo, face: face, speech: speech, status: status)
+            let p = try await store.create(source: path(video), title: title, demo: demo, face: face,
+                                           speech: speech, readScreenText: readScreenText, status: status)
             describe(p, store)
             return
         }
@@ -153,6 +157,12 @@ enum StudioCommand {
         case "--move":
             let parts = try fields(2)
             try p.apply(.move(from: index(parts[0]), to: index(parts[1])), to: cut)
+        case "--restore":
+            guard value == "source" else { throw Clip4XError.invalidMedia("Use --restore source.") }
+            try p.apply(.replace([StudioClip(StudioRange(0, p.source.length), label: "Original recording")]), to: cut)
+        case "--short":
+            let parts = try fields(2)
+            cut = try p.addShort(range: StudioRange(frame(parts[0]), frame(parts[1])))
         case "--range":
             let parts = try fields(2)
             try p.apply(.append([StudioClip(StudioRange(frame(parts[0]), frame(parts[1])), label: "Source range")]), to: cut)
@@ -185,6 +195,9 @@ enum StudioCommand {
 
     private static func describe(_ project: StudioProject, _ store: StudioStore) {
         print("\(project.title) · \(StudioTime.code(project.source.length)) · 30 fps edit")
+        for gap in project.analysis.omittedSwitches ?? [] {
+            print("Suggested silent window-switch omission  \(gap.label)  ·  --restore source to keep everything")
+        }
         for (i, item) in project.analysis.selects.enumerated() {
             let stamp = item.cue.map { StudioTime.code($0.frame) } ?? "—"
             print("Select \(i)  \(stamp)  \(item.title)\(item.ambiguous ? " · compare" : "")")

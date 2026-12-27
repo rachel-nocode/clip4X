@@ -15,7 +15,7 @@ public typealias StudioStatus = @Sendable (String) -> Void
 extension StudioStore {
     public func create(
         source url: URL, title: String? = nil, demo: NormalizedRect? = nil, face: NormalizedRect? = nil,
-        speech: StudioSpeech = .none, status: StudioStatus = { _ in }
+        speech: StudioSpeech = .none, readScreenText: Bool = true, status: StudioStatus = { _ in }
     ) async throws -> StudioProject {
         let fm = FileManager.default
         guard root.isFileURL, url.isFileURL, url.host?.isEmpty != false, !fm.fileExists(atPath: document.path) else {
@@ -27,7 +27,8 @@ extension StudioStore {
         let digest = try await StudioDigest.file(path)
         let source = try await media.probeStudio(path).source(url: path, sha256: digest)
         try fm.createDirectory(at: root, withIntermediateDirectories: true)
-        let analysis = try await scan(media, source: source, demo: demo, face: face, speech: speech, status: status)
+        let analysis = try await scan(media, source: source, demo: demo, face: face, speech: speech,
+                                      readScreenText: readScreenText, status: status)
         let project = try StudioProject(source: source, title: title ?? url.deletingPathExtension().lastPathComponent,
                                         analysis: analysis)
         try await verifySource(project)
@@ -37,12 +38,13 @@ extension StudioStore {
     /// Re-indexing preserves the owner's cuts. Applying a new suggestion is explicit.
     public func rescan(
         _ project: StudioProject, demo: NormalizedRect?, face: NormalizedRect?,
-        speech: StudioSpeech? = nil, status: StudioStatus = { _ in }
+        speech: StudioSpeech? = nil, readScreenText: Bool = true, status: StudioStatus = { _ in }
     ) async throws -> StudioProject {
         try await verifySource(project)
         let media = try await MediaTools.studio()
         let analysis = try await scan(media, source: project.source, demo: demo, face: face,
-                                      speech: speech ?? .existing(project.analysis.transcript), status: status)
+                                      speech: speech ?? .existing(project.analysis.transcript),
+                                      readScreenText: readScreenText, status: status)
         var next = project
         try next.replaceAnalysis(analysis)
         try await verifySource(next)
@@ -51,7 +53,7 @@ extension StudioStore {
 
     private func scan(
         _ media: MediaTools, source: StudioSource, demo: NormalizedRect?, face: NormalizedRect?,
-        speech: StudioSpeech, status: StudioStatus
+        speech: StudioSpeech, readScreenText: Bool, status: StudioStatus
     ) async throws -> StudioAnalysis {
         try demo?.validatePin()
         try face?.validatePin()
@@ -121,17 +123,20 @@ extension StudioStore {
         }
         try StudioTranscript.validate(segments, length: source.length)
 
-        status("Checking held text on selected frames")
-        let shortlist = RevealDetector.rank(cues: cues, transcript: segments, length: source.length)
-        for cue in shortlist.compactMap(\.cue).filter(\.stable).prefix(5) {
-            try Task.checkCancellation()
-            guard let index = cues.firstIndex(where: { $0.frame == cue.frame }) else { continue }
-            // OCR is optional corroboration. Only show new lines seen twice.
-            cues[index].newText = (try? await readChange(cue, source: source, demo: demo, media: media, cache: cache)) ?? []
+        if readScreenText {
+            status("Checking held text on selected frames")
+            let shortlist = RevealDetector.rank(cues: cues, transcript: segments, length: source.length)
+            for cue in shortlist.compactMap(\.cue).filter(\.stable).prefix(5) {
+                try Task.checkCancellation()
+                guard let index = cues.firstIndex(where: { $0.frame == cue.frame }) else { continue }
+                // OCR is optional corroboration. Only show new lines seen twice.
+                cues[index].newText = (try? await readChange(cue, source: source, demo: demo, media: media, cache: cache)) ?? []
+            }
         }
         let selects = RevealDetector.rank(cues: cues, transcript: segments, length: source.length)
-        let analysis = StudioAnalysis(id: id, demo: demo, face: face, transcript: segments, selects: selects, peaks: peaks,
+        var analysis = StudioAnalysis(id: id, demo: demo, face: face, transcript: segments, selects: selects, peaks: peaks,
                                       stripStep: step, stripCount: stripCount, observedCount: cues.count)
+        analysis.omittedSwitches = StudioTimeline.quietSwitches(cues: cues, peaks: peaks, speech: segments, length: source.length)
         status("Saving comparison frames")
         for cue in selects.compactMap(\.cue) {
             for frame in [cue.before, cue.after] {

@@ -15,6 +15,34 @@ func makeStudioProject(url: URL = URL(fileURLWithPath: "/tmp/One & two.mov"),
 }
 
 @Suite struct StudioEditTests {
+    @Test func sourceMarksWorkEvenWithoutSuggestions() throws {
+        let old = try makeStudioProject()
+        let empty = StudioAnalysis(id: UUID(), demo: nil, face: nil, transcript: [], selects: [], peaks: [],
+                                   stripStep: 15, stripCount: 120, observedCount: 0)
+        var project = try StudioProject(source: old.source, title: "Quiet screen", analysis: empty)
+        #expect(project.cuts.count == 1)
+        #expect(project.cuts.first?.edit.settings.canvas == .horizontal)
+        let range = StudioRange(54, 372)
+        let index = try project.addShort(range: range)
+        let edit = project.cuts[index].edit
+        #expect(edit.settings.canvas == .vertical)
+        #expect(!edit.settings.captions)
+        #expect(edit.timeline.clips.map(\.range) == [range])
+        #expect(edit.posterFrame == 213)
+        #expect(throws: Clip4XError.self) { try project.addShort(range: StudioRange(1799, 1801)) }
+        #expect(project.cuts.count == 2)
+    }
+
+    @Test func splittingWithinAWordKeepsTheSameCaption() throws {
+        let segments = [TranscriptSegment(start: 0, end: 3, text: "The result is here.")]
+        var t = StudioTimeline([StudioClip(StudioRange(0, 100), label: "Spoken")])
+        let before = StudioTranscript.srt(StudioTranscript.cards(segments, timeline: t))
+        try t.apply(.split(at: 32), length: 100)
+        let after = StudioTranscript.srt(StudioTranscript.cards(segments, timeline: t))
+        #expect(after == before)
+        #expect(after.contains("The result is here."))
+    }
+
     @Test func everySplitKeepsTheSourceMapping() throws {
         let original = StudioTimeline([StudioClip(StudioRange(15, 185), label: "Intro")])
         for blade in 6...164 {

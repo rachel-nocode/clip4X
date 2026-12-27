@@ -47,9 +47,17 @@ public enum StudioTranscript {
     public static func cards(_ transcript: [TranscriptSegment], timeline: StudioTimeline) -> [CaptionCard] {
         var result = [CaptionCard]()
         var offset = 0.0
+        // A blade edit that keeps adjacent source frames must not split a
+        // phrase, duplicate a word or shift an otherwise unchanged caption.
+        var ranges = [StudioRange]()
         for clip in timeline.clips {
-            let a = StudioTime.secondsFor(clip.range.start)
-            let b = StudioTime.secondsFor(clip.range.end)
+            if let previous = ranges.last, previous.end == clip.range.start {
+                ranges[ranges.count - 1] = StudioRange(previous.start, clip.range.end)
+            } else { ranges.append(clip.range) }
+        }
+        for range in ranges {
+            let a = StudioTime.secondsFor(range.start)
+            let b = StudioTime.secondsFor(range.end)
             for segment in transcript where segment.end > a && segment.start < b {
                 var words = segment.words
                 if words.isEmpty {

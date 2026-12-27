@@ -33,6 +33,7 @@ public struct StudioAnalysis: Codable, Equatable, Sendable {
     public let stripStep: Int
     public let stripCount: Int
     public let observedCount: Int
+    public internal(set) var omittedSwitches: [StudioRange]?
 
     public func directory(in root: URL) -> URL { root.appendingPathComponent("index-\(id.uuidString)") }
 
@@ -111,25 +112,36 @@ public struct StudioProject: Codable, Equatable, Sendable {
         self.title = title
         self.notes = []
         self.analysis = analysis
-        let full = StudioClip(StudioRange(0, source.length), label: "Original recording")
+        let full = StudioTimeline.episode(length: source.length, omitting: analysis.omittedSwitches ?? [])
         let episode = StudioEdit(
             name: "Episode", settings: StudioSettings(canvas: .horizontal, layout: .source, captions: false),
-            timeline: StudioTimeline([full]), poster: analysis.selects.first?.focus
+            timeline: full, poster: analysis.selects.first.map(\.focus).flatMap { full.offsets(forSource: $0).isEmpty ? nil : $0 }
         )
         self.cuts = [StudioCut(edit: episode)]
         if let suggestion = analysis.selects.first {
-            cuts.insert(StudioCut(edit: short(suggestion, number: 1)), at: 0)
+            cuts.insert(StudioCut(edit: short(suggestion.clips, poster: suggestion.focus, number: 1)), at: 0)
         }
         try validate()
     }
 
-    private func short(_ select: StudioSelect, number: Int) -> StudioEdit {
+    private func short(_ clips: [StudioClip], poster: Int, number: Int) -> StudioEdit {
         let layout: StudioLayout = analysis.demo == nil ? .source : (analysis.face == nil ? .demo : .pair)
         return StudioEdit(
             name: "Short \(number)",
             settings: StudioSettings(canvas: .vertical, layout: layout, captions: !analysis.transcript.isEmpty),
-            timeline: StudioTimeline(select.clips), poster: select.focus
+            timeline: StudioTimeline(clips), poster: poster
         )
+    }
+
+    @discardableResult
+    public mutating func addShort(range: StudioRange) throws -> Int {
+        try range.validate(length: source.length)
+        let draft = short([StudioClip(range, label: "Marked range")],
+                          poster: range.start + range.count / 2, number: cuts.count)
+        guard cuts.count < 64 else { throw Clip4XError.invalidMedia("A project holds up to 64 cuts.") }
+        try validate(draft)
+        cuts.append(StudioCut(edit: draft))
+        return cuts.count - 1
     }
 
     public func cut(_ index: Int) throws -> StudioCut {
@@ -144,7 +156,7 @@ public struct StudioProject: Codable, Equatable, Sendable {
         guard analysis.selects.contains(select), cuts.count < 64 else {
             throw Clip4XError.invalidMedia("Choose a current select. A project holds up to 64 cuts.")
         }
-        let draft = short(select, number: cuts.count)
+        let draft = short(select.clips, poster: select.focus, number: cuts.count)
         try validate(draft)
         cuts.append(StudioCut(edit: draft))
         return cuts.count - 1
@@ -256,6 +268,7 @@ public struct StudioProject: Codable, Equatable, Sendable {
             throw Clip4XError.invalidMedia("Pin separate face and demo regions.")
         }
         try StudioTranscript.validate(analysis.transcript, length: source.length)
+        for range in analysis.omittedSwitches ?? [] { try range.validate(length: source.length) }
         for select in analysis.selects {
             guard !select.ranges.isEmpty, select.ranges.count <= 2 else {
                 throw Clip4XError.invalidMedia("Invalid suggested edit.")

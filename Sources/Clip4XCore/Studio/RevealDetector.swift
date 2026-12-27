@@ -9,6 +9,8 @@ public struct FrameCue: Codable, Equatable, Sendable {
     public let global: Bool
     public let returned: Bool
     public var newText: [String] = []
+    public var briefRoundTrip: Bool?
+    public var followsActivity: Bool?
 
     public var before: Int { max(0, frame - 12) }
     public var after: Int { frame + min(18, max(0, held - 6)) }
@@ -18,7 +20,7 @@ public struct FrameCue: Codable, Equatable, Sendable {
     var priority: Int {
         let strength = min(14, Int((contrast * 2.5).rounded()))
         let settled = min(24, held * 24 / 90)
-        return 22 + strength + settled + (stable ? 17 : 0)
+        return 22 + strength + settled + (stable ? 17 : 0) + (followsActivity == true && stable ? 6 : 0)
             - (global ? 25 : 0) - (returned ? 30 : 0) - (held < 30 ? 15 : 0)
     }
 }
@@ -46,7 +48,8 @@ public struct StudioSelect: Identifiable, Codable, Equatable, Sendable {
         let time = String(format: "%.1f", StudioTime.secondsFor(cue.held))
         let span = cue.held >= 120 ? "at least \(time)s" : "\(time)s"
         let detail = cue.newText.isEmpty ? "" : " New OCR text · " + cue.newText.joined(separator: " · ") + "."
-        return "\(pct)% changed and held for \(span).\(detail) Check the result in the recording."
+        let activity = cue.followsActivity == true && cue.stable ? "A second change settled. " : ""
+        return "\(activity)\(pct)% changed and held for \(span).\(detail) Check the result in the recording."
     }
 
     public var clips: [StudioClip] {
@@ -121,8 +124,20 @@ public enum RevealDetector {
                 let frame = i * step
                 let held = min(length - frame, (next - i) * step)
                 guard held >= step else { continue }
-                cues.append(FrameCue(frame: frame, held: held, change: change, outside: outside,
-                                     contrast: Double(d.contrast) / Double(area), global: global, returned: returned))
+                var cue = FrameCue(frame: frame, held: held, change: change, outside: outside,
+                                   contrast: Double(d.contrast) / Double(area), global: global, returned: returned)
+                if let prior = cues.last, !prior.global, !prior.returned, prior.held < 48,
+                   prior.frame + prior.held == frame {
+                    // A short in-region transition followed by a hold is useful
+                    // even with neither OCR nor audio. Keep lone notes as options.
+                    cue.followsActivity = true
+                }
+                if global, !returned, held <= 36, i >= rate, next + rate < n,
+                   delta(i - 1, next, whole: true).count * 50 < size,
+                   delta(i - rate, next + rate, whole: true).count * 40 < size {
+                    cue.briefRoundTrip = true
+                }
+                cues.append(cue)
             }
             return cues
         }

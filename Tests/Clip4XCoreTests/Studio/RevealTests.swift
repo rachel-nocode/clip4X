@@ -41,6 +41,47 @@ import Testing
         }
     }
 
+    @Test func aBriefTransitionCanBreakATieWithoutText() throws {
+        let w = RevealDetector.width
+        let h = RevealDetector.height
+        var stream = Data()
+        for i in 0..<130 {
+            var pixels = [UInt8](repeating: 40, count: w * h)
+            let value: UInt8 = i < 25 ? 40 : (i < 30 ? 80 : (i < 65 ? 162 : 243))
+            for y in 24..<31 {
+                for x in 32..<61 { pixels[y * w + x] = value }
+            }
+            stream.append(contentsOf: pixels)
+        }
+        let cues = try RevealDetector.observe(stream, demo: pin, length: 780)
+        let ranked = RevealDetector.rank(cues: cues, transcript: [], length: 780)
+        #expect(ranked.first?.cue?.frame == 180)
+        #expect(ranked.first?.cue?.followsActivity == true)
+        #expect(ranked.first?.ambiguous == true)
+        #expect(ranked.allSatisfy { $0.cue?.newText.isEmpty == true })
+    }
+
+    @Test func episodeOnlyTrimsAConfirmedSilentRoundTrip() throws {
+        let cues = try RevealDetector.observe(fixture(), demo: pin, length: 900)
+        let silence = [UInt8](repeating: 0, count: 900)
+        func proposed(_ peaks: [UInt8], speech: [TranscriptSegment] = []) -> [StudioRange] {
+            StudioTimeline.quietSwitches(cues: cues, peaks: peaks, speech: speech, length: 900)
+        }
+        let gaps = proposed(silence)
+        #expect(gaps == [StudioRange(204, 240)])
+        let draft = StudioTimeline.episode(length: 900, omitting: gaps)
+        #expect(draft.count == 864)
+        #expect(draft.position(at: 203)?.source == 203)
+        #expect(draft.position(at: 204)?.source == 240)
+        #expect(draft.offsets(forSource: 360) == [324])
+        var voice = silence
+        voice[215] = 1
+        #expect(proposed(voice).isEmpty)
+        #expect(proposed([]).isEmpty)
+        #expect(proposed(silence, speech: [TranscriptSegment(start: 6.65, end: 7.1, text: "Here.")]).isEmpty)
+        #expect(StudioTimeline.episode(length: 900, omitting: []).clips.map(\.range) == [StudioRange(0, 900)])
+    }
+
     @Test func promiseCanBridgeAnUnspokenPauseWithoutIncludingFlash() throws {
         let cues = try RevealDetector.observe(fixture(), demo: pin, length: 900)
         let talk = [TranscriptSegment(start: 2, end: 4, text: "Watch this. I'll run a test.")]

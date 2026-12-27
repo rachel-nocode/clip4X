@@ -53,7 +53,7 @@ public struct StudioRange: Codable, Equatable, Hashable, Sendable {
     }
 }
 
-public struct StudioClip: Identifiable, Codable, Equatable, Sendable {
+public struct StudioClip: Identifiable, Codable, Hashable, Sendable {
     public let id: UUID
     public var range: StudioRange
     public let label: String
@@ -201,5 +201,39 @@ extension NormalizedRect {
               x >= 0, y >= 0, width >= 0.05, height >= 0.05, maxX <= 1, maxY <= 1 else {
             throw Clip4XError.invalidMedia("Draw a region inside the frame, at least 5% wide and tall.")
         }
+    }
+}
+
+extension StudioTimeline {
+    /// Propose removing only short, silent trips to another window that return
+    /// to the previous image. Keep a handle on both sides for sampling error.
+    static func quietSwitches(
+        cues: [FrameCue], peaks: [UInt8], speech: [TranscriptSegment], length: Int
+    ) -> [StudioRange] {
+        guard !peaks.isEmpty, length > 0 else { return [] }
+        var gaps = [StudioRange]()
+        for cue in cues where cue.briefRoundTrip == true {
+            let gap = StudioRange(cue.frame - 6, cue.frame + cue.held + 6)
+            guard gap.start >= (gaps.last?.end ?? 0) + 30, gap.end <= length - 30,
+                  !speech.contains(where: {
+                      $0.start < StudioTime.secondsFor(gap.end + 6) && $0.end > StudioTime.secondsFor(gap.start - 6)
+                  }) else { continue }
+            let a = (gap.start - 6) * peaks.count / length
+            let b = min(peaks.count, (gap.end + 6) * peaks.count / length + 1)
+            if a < b && peaks[a..<b].allSatisfy({ $0 == 0 }) { gaps.append(gap) }
+            if gaps.count == 32 { break }
+        }
+        return gaps
+    }
+
+    static func episode(length: Int, omitting gaps: [StudioRange]) -> StudioTimeline {
+        var start = 0
+        var clips = [StudioClip]()
+        for gap in gaps {
+            clips.append(StudioClip(StudioRange(start, gap.start), label: "Original recording"))
+            start = gap.end
+        }
+        clips.append(StudioClip(StudioRange(start, length), label: "Original recording"))
+        return StudioTimeline(clips)
     }
 }
