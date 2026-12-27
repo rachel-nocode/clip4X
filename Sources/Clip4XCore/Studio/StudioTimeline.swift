@@ -90,6 +90,18 @@ public struct StudioTimeline: Codable, Equatable, Sendable {
 
     public func offset(of index: Int) -> Int { clips.prefix(max(0, index)).reduce(0) { $0 + $1.range.count } }
 
+    /// A blade without a gap is still continuous source material. Keep the
+    /// user's individual edits for the UI and XML, coalesce only for analysis.
+    var contiguousRanges: [StudioRange] {
+        var ranges = [StudioRange]()
+        for clip in clips {
+            if let previous = ranges.last, previous.end == clip.range.start {
+                ranges[ranges.count - 1] = StudioRange(previous.start, clip.range.end)
+            } else { ranges.append(clip.range) }
+        }
+        return ranges
+    }
+
     public func position(at frame: Int) -> StudioPosition? {
         guard frame >= 0 else { return nil }
         var offset = 0

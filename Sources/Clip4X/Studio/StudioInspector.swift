@@ -7,6 +7,7 @@ struct StudioInspector: View {
     let cut: StudioCut
     let store: StudioStore
     @EnvironmentObject private var model: StudioModel
+    @State private var showingOutline = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -36,6 +37,10 @@ struct StudioInspector: View {
             StudioLine()
             ReviewGate(cut: cut, deck: model.deck)
         }.background(StudioStyle.surface)
+        .sheet(isPresented: $showingOutline) {
+            EpisodeOutlineView(outline: StudioOutline(project: project, edit: cut.edit))
+                .environmentObject(model)
+        }
     }
 
     private func evidence(_ item: StudioSelect) -> some View {
@@ -132,11 +137,19 @@ struct StudioInspector: View {
             Text(project.analysis.transcript.isEmpty ? "Add timecoded speech to link promises and enable captions." :
                     "\(project.analysis.transcript.count) segments · Original recording audio")
                 .font(.caption).foregroundStyle(StudioStyle.dim).fixedSize(horizontal: false, vertical: true)
-            Menu("Add transcript") {
+            Menu(project.analysis.transcript.isEmpty ? "Add transcript" : "Transcript options") {
                 Button("Import timed JSON…") { model.attachTranscript(model: false) }
                 Button("Use installed Whisper model…") { model.attachTranscript(model: true) }
                     .disabled(!project.source.hasAudio)
+                if !project.analysis.transcript.isEmpty {
+                    Button("Remove transcript and clear reviews", action: model.detachTranscript)
+                }
             }
+            Toggle("Read screen text locally", isOn: Binding(
+                get: { project.analysis.screenTextEnabled ?? true }, set: model.updateScreenText
+            )).toggleStyle(.switch).controlSize(.small)
+            Text("Changing the transcript or text detection refreshes selects and clears reviews.")
+                .font(.caption).foregroundStyle(StudioStyle.dim).fixedSize(horizontal: false, vertical: true)
         }.padding(14)
     }
 
@@ -168,6 +181,7 @@ struct StudioInspector: View {
             .help("Replace the active timeline. Use Undo to return to the previous edit.")
             StudioLine()
             Text("Episode package").fontWeight(.semibold)
+            Button("Review titles, copy & chapters…") { showingOutline = true }.buttonStyle(DeskButton())
             Text("Includes approved MP4s, thumbnails, chapters, copy, offline review and an editable source timeline. FCPXML includes the original file path.")
                 .font(.caption).lineSpacing(3).foregroundStyle(StudioStyle.dim).fixedSize(horizontal: false, vertical: true)
             Button("Package all cuts…") { model.export(all: true) }
@@ -176,6 +190,58 @@ struct StudioInspector: View {
             Button("Show project in Finder") { NSWorkspace.shared.activateFileViewerSelecting([store.document]) }
                 .buttonStyle(.borderless)
         }.padding(14)
+    }
+}
+
+private struct EpisodeOutlineView: View {
+    let outline: StudioOutline
+    @EnvironmentObject private var model: StudioModel
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Episode outline").font(.title2.weight(.semibold))
+            Text("Drafted from your title, notes and transcript. Select a time to check the recording.")
+                .foregroundStyle(StudioStyle.dim)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) {
+                    Text("Title options").font(.headline)
+                    ForEach(outline.titles, id: \.self) { text in
+                        Text(text).textSelection(.enabled)
+                    }
+                    StudioLine()
+                    Text("Suggested social copy").font(.headline)
+                    Text(outline.social).lineSpacing(4).textSelection(.enabled)
+                    if let source = outline.quoteSource {
+                        sourceLink(source, title: "Check transcript quote")
+                    }
+                    StudioLine()
+                    Text("Chapters").font(.headline)
+                    ForEach(outline.chapters.indices, id: \.self) { i in
+                        let chapter = outline.chapters[i]
+                        VStack(alignment: .leading, spacing: 5) {
+                            Text(chapter.title).textSelection(.enabled)
+                            sourceLink(chapter.source, title: "Edit \(StudioTime.code(chapter.frame))")
+                        }
+                    }
+                }.frame(maxWidth: .infinity, alignment: .leading)
+            }
+            HStack {
+                Text("Edit the episode title, notes or poster to update the draft.")
+                    .font(.caption).foregroundStyle(StudioStyle.dim)
+                Spacer()
+                Button("Done") { dismiss() }.keyboardShortcut(.defaultAction)
+            }
+        }.padding(24).frame(width: 540, height: 540)
+    }
+
+    private func sourceLink(_ frame: Int, title: String) -> some View {
+        Button {
+            dismiss()
+            model.inspectSource(frame)
+        } label: {
+            Text("\(title) · Source \(StudioTime.code(frame))").font(StudioStyle.time)
+        }.buttonStyle(.plain).foregroundStyle(StudioStyle.accent)
     }
 }
 

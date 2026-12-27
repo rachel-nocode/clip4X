@@ -21,6 +21,14 @@ struct StudioTimelineView: View {
                 ScrollViewReader { reader in
                     ScrollView(.horizontal, showsIndicators: true) {
                         ZStack(alignment: .topLeading) {
+                            // Scroll by viewport pages even when an entire zoomed
+                            // recording is a single clip.
+                            HStack(spacing: 0) {
+                                ForEach(0..<Int(ceil(zoom)), id: \.self) { page in
+                                    Color.clear.frame(width: min(width / zoom, width - CGFloat(page) * width / zoom), height: 1)
+                                        .id("viewport-\(page)")
+                                }
+                            }.allowsHitTesting(false).accessibilityHidden(true)
                             StudioRuler(frames: timeline.count)
                                 .frame(width: width, height: 32)
                                 .contentShape(Rectangle())
@@ -71,7 +79,24 @@ struct StudioTimelineView: View {
                         .padding(.horizontal, 18)
                     }
                     .onChange(of: model.clipIndex) { _, i in
-                        if zoom > 1, timeline.clips.indices.contains(i) { reader.scrollTo(timeline.clips[i].id) }
+                        if zoom > 1, !deck.isPlaying, timeline.clips.indices.contains(i) {
+                            reader.scrollTo(timeline.clips[i].id)
+                        }
+                    }
+                    .onChange(of: playhead) { prior, next in
+                        guard let next else { return }
+                        model.followPlayhead(next)
+                        guard zoom > 1, deck.isPlaying else { return }
+                        let page = Int(Double(next) * zoom / Double(timeline.count))
+                        if prior.map({ Int(Double($0) * zoom / Double(timeline.count)) }) != page {
+                            reader.scrollTo("viewport-\(page)", anchor: .leading)
+                        }
+                    }
+                    .onChange(of: zoom) { _, value in
+                        if let playhead {
+                            let page = Int(Double(playhead) * value / Double(timeline.count))
+                            reader.scrollTo("viewport-\(page)", anchor: .leading)
+                        }
                     }
                 }
             }

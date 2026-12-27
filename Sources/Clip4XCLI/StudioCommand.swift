@@ -8,8 +8,12 @@ enum StudioCommand {
 
       create PROJECT VIDEO [--title TEXT] [--demo X,Y,W,H] [--face X,Y,W,H]
                            [--transcript JSON | --model /path/to/trusted.pt] [--no-ocr]
+      rescan PROJECT [--demo X,Y,W,H|none] [--face X,Y,W,H|none] [--ocr on|off]
+                     [--transcript JSON|none | --model /path/to/trusted.pt]
       show PROJECT [--json]
       edit PROJECT [--cut N] OPTION VALUE ...
+      outline PROJECT [--cut N]       Inspect titles, copy and chapters as JSON
+      preview PROJECT [--cut N] --at TIMELINE_SECONDS --out NEW.png
       review PROJECT [--cut N]
       approve PROJECT [--cut N] --review ID
       package PROJECT --out DIRECTORY [--cut N | --all]
@@ -92,6 +96,26 @@ enum StudioCommand {
             return
         }
         var p = try store.load()
+        if command == "rescan" {
+            func pin(_ field: String?, previous: NormalizedRect?) throws -> NormalizedRect? {
+                guard let field else { return previous }
+                return field == "none" ? nil : try NormalizedRect.pin(field)
+            }
+            let demo = try pin(take("--demo"), previous: p.analysis.demo)
+            let face = try pin(take("--face"), previous: p.analysis.face)
+            var speech: StudioSpeech?
+            if let json = take("--transcript") { speech = json == "none" ? StudioSpeech.none : .json(path(json)) }
+            else if let model = take("--model") { speech = .localWhisperModel(path(model)) }
+            var read: Bool?
+            if let mode = take("--ocr") {
+                guard ["on", "off"].contains(mode) else { throw Clip4XError.invalidMedia("Use --ocr on or off.") }
+                read = mode == "on"
+            }
+            try done()
+            let updated = try await store.rescan(p, demo: demo, face: face, speech: speech, readScreenText: read, status: status)
+            describe(updated, store)
+            return
+        }
         if command == "show" {
             let json = flags.remove("--json") != nil
             try done()
@@ -106,6 +130,12 @@ enum StudioCommand {
         var cut = try index(take("--cut") ?? "0")
         _ = try p.cut(cut)
         switch command {
+        case "outline":
+            try done()
+            let outline = StudioOutline(project: p, edit: p.cuts[cut].edit)
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+            print(String(decoding: try encoder.encode(outline), as: UTF8.self))
         case "edit":
             guard !options.isEmpty, flags.isEmpty else { throw Clip4XError.invalidMedia("Provide an edit option and value.") }
             for (key, value) in options { try edit(key, value, project: &p, cut: &cut) }
@@ -113,6 +143,15 @@ enum StudioCommand {
         case "review":
             try done()
             describe(try await store.renderReview(p, index: cut, status: status), store)
+        case "preview":
+            guard let at = take("--at"), let out = take("--out"), path(out).pathExtension.lowercased() == "png" else {
+                throw Clip4XError.invalidMedia("Use --at in timeline seconds and --out with a new PNG path.")
+            }
+            try done()
+            let frame = try frame(at)
+            let image = try await store.previewStill(p, index: cut, at: frame)
+            try image.write(to: path(out), options: .withoutOverwriting)
+            print(path(out).path)
         case "package":
             let all = flags.remove("--all") != nil
             guard let out = take("--out"), !(hasCut && all) else {

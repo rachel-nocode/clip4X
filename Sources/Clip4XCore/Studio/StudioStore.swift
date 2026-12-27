@@ -36,6 +36,7 @@ enum StudioDigest {
             let demo: NormalizedRect?
             let face: NormalizedRect?
             let speech: [TranscriptSegment]
+            let selects: [StudioSelect]
             let title: String
             let url: String?
             let maker: String?
@@ -43,8 +44,8 @@ enum StudioDigest {
             let cutID: UUID
             let edit: StudioEdit
         }
-        let inputs = Inputs(version: 1, source: project.source, demo: project.analysis.demo, face: project.analysis.face,
-                            speech: project.analysis.transcript, title: project.title, url: project.confirmedURL,
+        let inputs = Inputs(version: 2, source: project.source, demo: project.analysis.demo, face: project.analysis.face,
+                            speech: project.analysis.transcript, selects: project.analysis.selects, title: project.title, url: project.confirmedURL,
                             maker: project.confirmedMaker, notes: project.notes, cutID: cut.id, edit: cut.edit)
         let data = try StudioStore.encode(inputs)
         #if canImport(CryptoKit)

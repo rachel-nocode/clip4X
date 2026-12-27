@@ -38,13 +38,14 @@ extension StudioStore {
     /// Re-indexing preserves the owner's cuts. Applying a new suggestion is explicit.
     public func rescan(
         _ project: StudioProject, demo: NormalizedRect?, face: NormalizedRect?,
-        speech: StudioSpeech? = nil, readScreenText: Bool = true, status: StudioStatus = { _ in }
+        speech: StudioSpeech? = nil, readScreenText: Bool? = nil, status: StudioStatus = { _ in }
     ) async throws -> StudioProject {
         try await verifySource(project)
         let media = try await MediaTools.studio()
         let analysis = try await scan(media, source: project.source, demo: demo, face: face,
                                       speech: speech ?? .existing(project.analysis.transcript),
-                                      readScreenText: readScreenText, status: status)
+                                      readScreenText: readScreenText ?? project.analysis.screenTextEnabled ?? true,
+                                      previous: project.analysis, status: status)
         var next = project
         try next.replaceAnalysis(analysis)
         try await verifySource(next)
@@ -53,7 +54,7 @@ extension StudioStore {
 
     private func scan(
         _ media: MediaTools, source: StudioSource, demo: NormalizedRect?, face: NormalizedRect?,
-        speech: StudioSpeech, readScreenText: Bool, status: StudioStatus
+        speech: StudioSpeech, readScreenText: Bool, previous: StudioAnalysis? = nil, status: StudioStatus
     ) async throws -> StudioAnalysis {
         try demo?.validatePin()
         try face?.validatePin()
@@ -69,27 +70,52 @@ extension StudioStore {
         var complete = false
         defer { try? fm.removeItem(at: complete ? cache : directory) }
 
-        status("Sampling the screen and audio")
         let step = max(15, (source.length + 149) / 150)
-        let sampleFilter = "fps=\(RevealDetector.rate):start_time=0:round=up,scale=\(RevealDetector.width):\(RevealDetector.height):flags=area,format=gray"
-        var args = MediaTools.localInput + [
-            "-threads", "3", "-filter_threads", "2", "-i", source.url.path,
-            "-map", "0:v:0", "-vf", sampleFilter, "-f", "rawvideo", "samples/index.gray",
-            "-map", "0:v:0", "-vf", "fps=30/\(step):start_time=0:round=up,scale=240:-2",
-            "-q:v", "4", "-start_number", "0", "tile-%d.jpg"
-        ]
-        if source.hasAudio {
-            args += ["-map", "0:a:0", "-af", "aresample=8000:async=1:first_pts=0", "-ac", "1",
-                     "-t", StudioTime.seconds(source.length), "-f", "s16le", "samples/audio.pcm"]
+        let index: URL
+        let indexID: UUID
+        let indexHash: String
+        let peaks: [UInt8]
+        if let old = previous, let oldID = old.sampleID, let file = old.samples(in: root),
+           old.stripStep == step, old.peaks.count == (source.hasAudio ? min(36_000, source.length * 4) : 0),
+           let hash = old.sampleSHA256, (try? await StudioDigest.file(file)) == hash,
+           (0..<old.stripCount).allSatisfy({ fm.isReadableFile(atPath: old.directory(in: root).appendingPathComponent("tile-\($0).jpg").path) }) {
+            // One small index per recording. It is safe to remove the file.
+            // A missing or modified index triggers a fresh decode next time.
+            try Task.checkCancellation()
+            status("Reusing verified screen samples")
+            index = file
+            indexID = oldID
+            indexHash = hash
+            peaks = old.peaks
+            for i in 0..<old.stripCount {
+                let tile = "tile-\(i).jpg"
+                try fm.copyItem(at: old.directory(in: root).appendingPathComponent(tile), to: directory.appendingPathComponent(tile))
+            }
+        } else {
+            status("Sampling the screen and audio")
+            let sampleFilter = "fps=\(RevealDetector.rate):start_time=0:round=up,scale=\(RevealDetector.width):\(RevealDetector.height):flags=area,format=gray"
+            var args = MediaTools.localInput + [
+                "-threads", "3", "-filter_threads", "2", "-i", source.url.path,
+                "-map", "0:v:0", "-vf", sampleFilter, "-f", "rawvideo", "screen.gray",
+                "-map", "0:v:0", "-vf", "fps=30/\(step):start_time=0:round=up,scale=240:-2",
+                "-q:v", "4", "-start_number", "0", "tile-%d.jpg"
+            ]
+            if source.hasAudio {
+                args += ["-map", "0:a:0", "-af", "aresample=8000:async=1:first_pts=0", "-ac", "1",
+                         "-t", StudioTime.seconds(source.length), "-f", "s16le", "samples/audio.pcm"]
+            }
+            try await media.studioFFmpeg(args, in: directory)
+            index = directory.appendingPathComponent("screen.gray")
+            indexID = id
+            indexHash = try await StudioDigest.file(index)
+            peaks = source.hasAudio ? try waveform(cache.appendingPathComponent("audio.pcm"), length: source.length) : []
         }
-        try await media.studioFFmpeg(args, in: directory)
         let stripCount = try fm.contentsOfDirectory(atPath: directory.path).filter { $0.hasPrefix("tile-") }.count
         guard stripCount > 0 else { throw Clip4XError.invalidMedia("This recording produced no preview frames.") }
-        let peaks = source.hasAudio ? try waveform(cache.appendingPathComponent("audio.pcm"), length: source.length) : []
 
         status("Comparing changes across the recording")
         // This pass has no dependency on audio, transcripts, Vision or any ranker.
-        let samples = try Data(contentsOf: cache.appendingPathComponent("index.gray"), options: .alwaysMapped)
+        let samples = try Data(contentsOf: index, options: .alwaysMapped)
         let frames = samples.count / (RevealDetector.width * RevealDetector.height)
         guard abs(frames * 6 - source.length) <= 12 else {
             throw Clip4XError.invalidMedia("Decoded video length differs from the source index.")
@@ -116,7 +142,7 @@ extension StudioStore {
             ])
             do {
                 segments = try await WhisperTranscriber(whisperPath: whisper, model: model.path)
-                    .transcribe(audioURL: audio, outputDirectory: cache)
+                    .transcribe(audioURL: audio, outputDirectory: cache, ffmpegPath: media.ffmpegPath)
             } catch Clip4XError.noTranscript {
                 segments = []
             }
@@ -129,6 +155,12 @@ extension StudioStore {
             for cue in shortlist.compactMap(\.cue).filter(\.stable).prefix(5) {
                 try Task.checkCancellation()
                 guard let index = cues.firstIndex(where: { $0.frame == cue.frame }) else { continue }
+                if let previous, previous.demo == demo, previous.screenTextEnabled == true,
+                   let old = previous.selects.compactMap(\.cue).first(where: { $0.frame == cue.frame }),
+                   old.held == cue.held, !old.newText.isEmpty {
+                    cues[index].newText = old.newText
+                    continue
+                }
                 // OCR is optional corroboration. Only show new lines seen twice.
                 cues[index].newText = (try? await readChange(cue, source: source, demo: demo, media: media, cache: cache)) ?? []
             }
@@ -136,6 +168,9 @@ extension StudioStore {
         let selects = RevealDetector.rank(cues: cues, transcript: segments, length: source.length)
         var analysis = StudioAnalysis(id: id, demo: demo, face: face, transcript: segments, selects: selects, peaks: peaks,
                                       stripStep: step, stripCount: stripCount, observedCount: cues.count)
+        analysis.sampleID = indexID
+        analysis.sampleSHA256 = indexHash
+        analysis.screenTextEnabled = readScreenText
         analysis.omittedSwitches = StudioTimeline.quietSwitches(cues: cues, peaks: peaks, speech: segments, length: source.length)
         status("Saving comparison frames")
         for cue in selects.compactMap(\.cue) {

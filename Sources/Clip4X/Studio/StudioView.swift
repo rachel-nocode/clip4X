@@ -154,9 +154,16 @@ struct StudioView: View {
                     }
                 }.buttonStyle(.plain).help("Episode title and verified credits")
                 Spacer(minLength: 6)
-                Button(action: model.render) { Label("Render review", systemImage: "play.rectangle") }
+                Button(action: cut.review == nil ? model.render : model.showReview) {
+                    Label(cut.review == nil ? "Render review" : "Watch review", systemImage: "play.rectangle")
+                }
                     .buttonStyle(DeskButton(primary: cut.review == nil))
                     .keyboardShortcut("r", modifiers: .command)
+                    .contextMenu {
+                        if cut.review != nil {
+                            Button("Render again and clear approval", action: model.render)
+                        }
+                    }
                 Menu {
                     Button("Export this cut…") { model.export(all: false) }.disabled(!cut.approved)
                     Button("Package all cuts…") { model.export(all: true) }.disabled(!project.cuts.allSatisfy(\.approved))

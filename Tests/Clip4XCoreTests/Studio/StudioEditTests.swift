@@ -43,6 +43,40 @@ func makeStudioProject(url: URL = URL(fileURLWithPath: "/tmp/One & two.mov"),
         #expect(after.contains("The result is here."))
     }
 
+    @Test func captionIsContinuousAcrossEncoderBatches() {
+        let cards = [CaptionCard(start: 1.5, end: 2.5, text: "Continuous phrase")]
+        let left = StudioTranscript.window(cards, start: 0, count: 60)
+        let right = StudioTranscript.window(cards, start: 60, count: 60)
+        #expect(left == [CaptionCard(start: 1.5, end: 2, text: "Continuous phrase")])
+        #expect(right == [CaptionCard(start: 0, end: 0.5, text: "Continuous phrase")])
+        #expect(StudioTranscript.window(cards, start: 75, count: 30).isEmpty)
+    }
+
+    @Test func outlineUsesOnlyCompleteSegmentsAndVisibleNotes() throws {
+        var p = try makeStudioProject()
+        try p.addNote(StudioNote(sourceFrame: 888, text: "A visible result"))
+        try p.addNote(StudioNote(sourceFrame: 1200, text: "Outside this edit"))
+        let first = StudioOutline(project: p, edit: p.cuts[0].edit)
+        #expect(first.quoteSource == 555)
+        #expect(first.social.contains("“Watch this. I'll run the checks and show which page fails.”"))
+        #expect(first.social.contains("A visible result"))
+        #expect(!first.social.contains("Outside this edit"))
+        #expect(!first.social.contains("http"))
+        #expect(first.evidence?.cue == 870)
+        let blade = try #require(p.cuts[0].edit.timeline.offsets(forSource: 870).first)
+        try p.apply(.split(at: blade), to: 0)
+        let split = StudioOutline(project: p, edit: p.cuts[0].edit)
+        #expect(split.evidence?.cue == 870)
+        #expect(split.evidence?.before == first.evidence?.before)
+        #expect(split.evidence?.after == first.evidence?.after)
+        try p.apply(.trim(index: 0, range: StudioRange(563, 688)), to: 0)
+        try p.setDetails(title: "QA", confirmedURL: "https://example.org/a?q=b%20c", confirmedMaker: "Test maker")
+        let partial = StudioOutline(project: p, edit: p.cuts[0].edit)
+        #expect(partial.quoteSource == nil)
+        #expect(!partial.social.contains("Watch this"))
+        #expect(partial.social.hasSuffix("By Test maker\nhttps://example.org/a?q=b%20c"))
+    }
+
     @Test func everySplitKeepsTheSourceMapping() throws {
         let original = StudioTimeline([StudioClip(StudioRange(15, 185), label: "Intro")])
         for blade in 6...164 {

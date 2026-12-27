@@ -49,13 +49,7 @@ public enum StudioTranscript {
         var offset = 0.0
         // A blade edit that keeps adjacent source frames must not split a
         // phrase, duplicate a word or shift an otherwise unchanged caption.
-        var ranges = [StudioRange]()
-        for clip in timeline.clips {
-            if let previous = ranges.last, previous.end == clip.range.start {
-                ranges[ranges.count - 1] = StudioRange(previous.start, clip.range.end)
-            } else { ranges.append(clip.range) }
-        }
-        for range in ranges {
+        for range in timeline.contiguousRanges {
             let a = StudioTime.secondsFor(range.start)
             let b = StudioTime.secondsFor(range.end)
             for segment in transcript where segment.end > a && segment.start < b {
@@ -79,6 +73,17 @@ public enum StudioTranscript {
             offset += b - a
         }
         return result.filter { $0.end - $0.start >= 0.03 && !$0.text.isEmpty }
+    }
+
+    /// Batch boundaries are an encoder detail. A phrase crossing one should
+    /// remain on screen with the exact same text on either side.
+    static func window(_ cards: [CaptionCard], start: Int, count: Int) -> [CaptionCard] {
+        let a = StudioTime.secondsFor(start)
+        let b = StudioTime.secondsFor(start + count)
+        return cards.compactMap { card in
+            guard card.end > a, card.start < b else { return nil }
+            return CaptionCard(start: max(0, card.start - a), end: min(card.end, b) - a, text: card.text)
+        }
     }
 
     // Break at sentence boundaries, then balance a one-word tail with its

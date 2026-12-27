@@ -34,6 +34,13 @@ public struct StudioAnalysis: Codable, Equatable, Sendable {
     public let stripCount: Int
     public let observedCount: Int
     public internal(set) var omittedSwitches: [StudioRange]?
+    public internal(set) var screenTextEnabled: Bool?
+    var sampleID: UUID?
+    var sampleSHA256: String?
+
+    func samples(in root: URL) -> URL? {
+        sampleID.map { root.appendingPathComponent("index-\($0.uuidString)/screen.gray") }
+    }
 
     public func directory(in root: URL) -> URL { root.appendingPathComponent("index-\(id.uuidString)") }
 
@@ -256,6 +263,7 @@ public struct StudioProject: Codable, Equatable, Sendable {
               source.sha256.count == 64, source.sha256.allSatisfy(\.isHexDigit),
               (1...64).contains(cuts.count), Set(cuts.map(\.id)).count == cuts.count,
               (1...240).contains(analysis.stripCount), (1...StudioTime.maxFrames).contains(analysis.stripStep),
+              analysis.peaks.count <= 36_000,
               analysis.selects.count <= 64, Set(analysis.selects.map(\.id)).count == analysis.selects.count,
               Set(notes.map(\.id)).count == notes.count,
               notes.allSatisfy({ (0..<source.length).contains($0.sourceFrame) && !$0.text.isEmpty && $0.text.count <= 1000 }) else {

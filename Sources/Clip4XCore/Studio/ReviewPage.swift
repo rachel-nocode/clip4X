@@ -44,7 +44,7 @@ enum ReviewPage {
         .cut{display:flex;align-items:center;gap:12px;padding:9px;border-radius:6px;width:100%;margin-bottom:4px;border:1px solid transparent}
         .cut.active{background:#223736;border-color:#50706a}
         .cut img{width:61px;height:53px;object-fit:contain;background:#0f1214;border-radius:3px}
-        .cut b{font-size:13px;font-weight:550;margin-bottom:7px}
+        .cut b{font-size:13px;font-weight:550;margin-bottom:7px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;white-space:normal;overflow-wrap:anywhere}
         .cut .num{font-size:10px;color:var(--dim)}
         #chapters button{padding:9px 6px;width:100%;line-height:1.4;font-size:12px;border-radius:4px}
         #chapters time{color:var(--dim)}#chapters .here{color:var(--green);background:#242b2d}
@@ -69,8 +69,8 @@ enum ReviewPage {
         .kv{display:flex;gap:12px;justify-content:space-between;margin:9px 0;color:var(--dim);font-size:12px}
         .kv b{font-weight:500;color:var(--ink);text-align:right}
         .links{display:flex;gap:10px;flex-wrap:wrap;margin-top:14px}
-        .links a{color:var(--green);font-size:12px;font-weight:500;padding:4px 0}
-        .links a:hover{background:transparent;text-decoration:underline}
+        .links a,.links button{color:var(--green);font-size:12px;font-weight:500;padding:4px 0}
+        .links a:hover,.links button:hover{background:transparent;text-decoration:underline}
         #ranges button{padding:8px 5px;width:100%;border-radius:4px}
         #ranges .num{margin-top:6px;color:var(--dim);font-size:10.5px}
         #ranges .here{background:#282d31;color:var(--green)}
@@ -92,8 +92,17 @@ enum ReviewPage {
         #needle{position:absolute;top:17px;bottom:9px;width:2px;background:var(--amber);pointer-events:none;box-shadow:0 0 1px #121416}
         #needle:before{content:"";position:absolute;top:0;left:-5px;border-top:9px solid var(--amber);border-left:6px solid transparent;border-right:6px solid transparent}
         #zoom{width:82px;accent-color:var(--green);height:12px}
+        dialog{width:min(520px,calc(100vw - 32px));max-height:85vh;background:#202226;border:1px solid #444950;border-radius:10px;padding:22px;color:var(--ink);box-shadow:0 16px 72px #0008;overflow-wrap:anywhere}
+        dialog::backdrop{background:#06080abb}dialog h2{font-size:16px}dialog .tag{margin:19px 0 10px}
+        dialog p{line-height:1.55}#titles>div{padding:8px 0;border-bottom:1px solid var(--line)}
+        #titles span{color:var(--green);font:11px var(--mono);margin-right:10px}
+        #copyText{white-space:pre-wrap;background:#15171a;padding:14px;border-radius:6px;user-select:all;font-size:14px;line-height:1.55}
+        #checkQuote{margin:12px 0 0;color:var(--green);font:11px var(--mono)}
+        dialog .bottom{margin-top:18px}
         @media(max-width:1100px){#keys,#spec,.local{display:none}#transport{padding:0 8px}#transport .row{gap:0}#partcount{display:none}}
         @media(max-width:900px){#app{height:auto;display:flex;flex-direction:column;min-height:0}header{min-height:52px;padding:0 12px}.brand{font-size:15px}.wide,.divider{display:none}main{display:contents}#view{order:1;height:clamp(350px,82vh,800px)}footer{order:2}#library{order:3}#inspector{order:4}#picture{padding:6px}#tc{font-size:12px}#transport{grid-template-columns:auto 1fr auto}#transport .row{justify-content:center}#tools{padding:0 12px;gap:9px}#scroll{padding:0 12px}.pair img{height:240px}.block{padding:15px}#cutList{display:flex;flex-wrap:wrap}.cut{flex:1;min-width:160px}#project{font-size:13px}.soft{width:26px}.play{width:32px;height:32px}.chip{padding:7px 8px}.num{font-size:10px}}
+        @media(max-width:900px){#view.landscape{height:clamp(280px,calc(56.25vw + 108px),680px)}}
+        @media(max-width:480px){#cutList .cut{min-width:100%;padding:8px}#cutList .cut img{height:38px;width:44px}}
         </style></head>
         <body><div id="app">
           <header class="row">
@@ -128,7 +137,7 @@ enum ReviewPage {
                 <p class="sub" id="held"></p>
               </section>
               <section class="block"><div class="row section"><h2>Source ranges</h2><span class="num end dim" id="srcTC"></span></div><div id="ranges"></div></section>
-              <section class="block"><h2 class="section">Delivery</h2><div id="details"></div><div class="links"><a id="poster" download>Thumbnail</a><a id="srt" download>Captions</a><a href="episode.md" download>Copy &amp; titles</a></div></section>
+              <section class="block"><h2 class="section">Delivery</h2><div id="details"></div><div class="links"><a id="poster" download>Thumbnail</a><a id="srt" download>Captions</a><button id="draft">Copy &amp; titles</button></div></section>
             </aside>
           </main>
           <footer><div class="row" id="tools"><h2>Timeline</h2><span class="dim" id="partcount"></span><span class="num" id="duration"></span>
@@ -139,6 +148,14 @@ enum ReviewPage {
             <div id="ruler"></div><div id="strip"></div><canvas id="wave"></canvas><div id="parts"></div><div id="needle"></div>
           </div></div></footer>
         </div>
+        <dialog id="outline" aria-labelledby="outlineTitle">
+          <div class="row"><h2 id="outlineTitle" class="grow">Episode copy</h2><button class="chip" id="dismiss">Close</button></div>
+          <div class="tag">Title options</div><div id="titles"></div>
+          <div class="tag">Suggested social copy</div><p id="copyText"></p><button id="checkQuote" hidden></button>
+          <div class="row bottom"><a class="chip" href="episode.md" download>All notes</a>
+            <span id="copied" class="sub grow" role="status"></span><button class="chip accent" id="copy">Copy text</button>
+          </div>
+        </dialog>
         <script>
         'use strict';
         const data=JSON.parse(new TextDecoder().decode(Uint8Array.from(atob('\#(json.base64EncodedString())'),c=>c.charCodeAt(0))));
@@ -152,7 +169,30 @@ enum ReviewPage {
         const clock=f=>tc(f).slice(f>=108000?0:3,8), ratio=c=>c.width>c.height?'16:9':'9:16';
         let c, scrubbing=false;
         const frame=()=>Math.max(0,Math.min(c.frames-1,Math.floor(movie.currentTime*30+.01)));
+        const outline=$('outline');
+        $('draft').onclick=()=>{
+          movie.pause();$('titles').replaceChildren();$('copied').textContent='';
+          c.titles.forEach((title,i)=>{const row=add($('titles'),'div');add(row,'span','',pad(i+1));row.append(document.createTextNode(title))});
+          $('copyText').textContent=c.social;
+          const quote=$('checkQuote'),row=c.ranges.find(r=>c.quoteSource>=r.start&&c.quoteSource<r.end);
+          quote.hidden=!row;
+          if(row){
+            quote.textContent='Check quote · source '+tc(c.quoteSource);
+            quote.onclick=()=>{outline.close();seek(row.offset+c.quoteSource-row.start);$('view').scrollIntoView({block:'nearest'})}
+          }
+          outline.showModal();
+        };
+        $('dismiss').onclick=()=>outline.close();
+        $('copy').onclick=async()=>{
+          try{await navigator.clipboard.writeText(c.social);$('copied').textContent='Copied'}
+          catch{
+            const range=document.createRange();range.selectNodeContents($('copyText'));
+            const selection=getSelection();selection.removeAllRanges();selection.addRange(range);
+            $('copied').textContent='Selected · use Copy'
+          }
+        };
         function seek(f){movie.pause();movie.currentTime=Math.max(0,Math.min(c.frames-1,Math.round(f)))/30;refresh()}
+        function reveal(f){seek(f);$('view').scrollIntoView({block:'nearest'})}
         function toggle(){if(movie.paused){if(movie.ended)movie.currentTime=0;movie.play().catch(()=>{$('msg').textContent='Open the approved MP4 in a compatible local player.'})}else movie.pause()}
         function jump(direction){const f=frame(),p=c.ranges.map(r=>r.offset);seek(direction>0?(p.find(x=>x>f)??c.frames-1):([...p].reverse().find(x=>x<f)??0))}
         function refresh(){
@@ -171,7 +211,7 @@ enum ReviewPage {
           const pixel=Math.min(2,devicePixelRatio||1,15000/Math.max(1,w));
           canvas.width=Math.round(w*pixel);canvas.height=Math.round(h*pixel);ctx.scale(pixel,pixel);
           ctx.fillStyle='#6bc3b3';
-          for(let x=0;x<w;x+=3){const idx=Math.min(c.peaks.length-1,Math.floor(x/w*c.peaks.length));
+          for(let x=0;c.peaks.length&&x<w;x+=3){const idx=Math.min(c.peaks.length-1,Math.floor(x/w*c.peaks.length));
             const a=Math.max(1,Math.sqrt((c.peaks[idx]||0)/255)*h*.48);ctx.fillRect(x,h/2-a,1.7,a*2)}
           const ruler=$('ruler');ruler.replaceChildren();
           const step=[3,6,15,30,60,150,300,450,900,1800,3600,9000,18000,36000,108000,216000].find(x=>x*w/c.frames>=86)||216000;
@@ -182,6 +222,7 @@ enum ReviewPage {
         }
         function load(i){
           movie.pause();c=data.cuts[i];const dir=c.folder+'/';
+          $('view').classList.toggle('landscape',c.width>c.height);
           $('msg').textContent='';$('active').textContent=c.name;$('spec').textContent=c.width+' × '+c.height+'   /   30 fps';
           $('save').href=dir+'approved.mp4';$('save').download=c.name+'.mp4';$('poster').href=dir+'thumbnail.png';
           $('srt').href=dir+'captions.srt';$('srt').hidden=!c.srt;
@@ -191,20 +232,20 @@ enum ReviewPage {
           movie.src=dir+'approved.mp4';movie.poster=dir+'thumbnail.png';
           Array.from($('cutList').children).forEach((b,j)=>{b.classList.toggle('active',i===j);b.setAttribute('aria-pressed',i===j)});
           ['chapters','ranges','parts','strip','details'].forEach(id=>$(id).replaceChildren());
-          for(const ch of c.chapters){const b=add($('chapters'),'button','row');add(b,'time','',tc(ch.frame).slice(ch.frame>=108000?0:3));add(b,'span','',ch.title);b.onclick=()=>seek(ch.frame);b.title='Source '+tc(ch.source)}
-          for(const r of c.ranges){const b=add($('ranges'),'button');add(b,'span','ellipsis',r.label);add(b,'div','num',tc(r.start)+' – '+tc(r.end));b.onclick=()=>seek(r.offset);
+          for(const ch of c.chapters){const b=add($('chapters'),'button','row');add(b,'time','',tc(ch.frame).slice(ch.frame>=108000?0:3));add(b,'span','',ch.title);b.onclick=()=>reveal(ch.frame);b.title='Source '+tc(ch.source)}
+          for(const r of c.ranges){const b=add($('ranges'),'button');add(b,'span','ellipsis',r.label);add(b,'div','num',tc(r.start)+' – '+tc(r.end));b.onclick=()=>reveal(r.offset);
             const seg=add($('parts'),'div','segment');seg.style.width=100*(r.end-r.start)/c.frames+'%';add(seg,'b','',r.label)}
           for(let k=0;k<c.tiles;k++){const img=add($('strip'),'img');img.src=dir+'tile-'+k+'.jpg';img.alt=''}
           const ev=c.evidence;$('evidence').hidden=!ev;
           if(ev){$('event').textContent=tc(ev.cue);$('held').textContent='Held for '+(ev.held/30).toFixed(1)+' s in this edit. Select either frame to inspect the change.';
-            for(const key of ['before','after']){const b=$(key);b.querySelector('img').src=dir+key+'.jpg';b.querySelector('time').textContent=tc(key==='before'?ev.sourceBefore:ev.sourceAfter);b.onclick=()=>seek(ev[key])}}
+            for(const key of ['before','after']){const b=$(key);b.querySelector('img').src=dir+key+'.jpg';b.querySelector('time').textContent=tc(key==='before'?ev.sourceBefore:ev.sourceAfter);b.onclick=()=>reveal(ev[key])}}
           for(const [title,value] of [['Frame',ratio(c)+' · '+c.width+' × '+c.height],['Audio',c.audio?'AAC':'Video only'],['Captions',c.captions?'Burned in':c.srt?'Sidecar':'None'],['SHA-256',c.sha256.slice(0,12)+'…']]){
             const row=add($('details'),'div','kv');add(row,'span','',title);add(row,'b','',value).title=title==='SHA-256'?c.sha256:value}
           lane.setAttribute('aria-valuemax',c.frames-1);$('zoom').value=1;lane.style.width='100%';$('scroll').scrollLeft=0;redraw();
         }
         $('project').textContent=data.title;$('source').textContent=data.source;$('total').textContent=pad(data.cuts.length);
         data.cuts.forEach((cut,i)=>{const b=add($('cutList'),'button','cut'),img=add(b,'img');img.alt='';img.src=cut.folder+'/thumbnail.png';
-          const t=add(b,'div','grow');add(t,'b','ellipsis',cut.name).title=cut.name;add(t,'div','num',ratio(cut)+'   ·   '+tc(cut.frames).slice(cut.frames>=108000?0:3));b.onclick=()=>load(i)});
+          const t=add(b,'div','grow');add(t,'b','ellipsis',cut.name).title=cut.name;add(t,'div','num',ratio(cut)+'   ·   '+tc(cut.frames).slice(cut.frames>=108000?0:3));b.onclick=()=>{load(i);$('view').scrollIntoView({block:'nearest'})}});
         icon('prev','M5 5v14M19 5L8 12l11 7z');icon('back','M15 5l-7 7 7 7');icon('next','M9 5l7 7-7 7');
         icon('skip','M19 5v14M5 5l11 7-11 7z');icon('full','M4 9V4h5M15 4h5v5M4 15v5h5M15 20h5v-5');
         const playback=()=>{icon('play',movie.paused?'M7 4l13 8-13 8z':'M6 4h4v16H6zM14 4h4v16h-4z',true);
@@ -213,14 +254,22 @@ enum ReviewPage {
         $('prev').onclick=()=>jump(-1);$('skip').onclick=()=>jump(1);$('sound').onclick=()=>{movie.muted=!movie.muted;playback()};
         if(movie.requestFullscreen){$('full').onclick=()=>movie.requestFullscreen()}else{$('full').style.display='none'}
         document.onfullscreenchange=()=>{movie.controls=!!document.fullscreenElement};
-        movie.onplay=movie.onpause=movie.onended=playback;movie.ontimeupdate=movie.onseeked=refresh;
+        let ticker=0,lastFrame=-1;
+        function tick(){
+          if(movie.paused)return;
+          const f=frame();if(f!==lastFrame){lastFrame=f;refresh()}
+          ticker=requestAnimationFrame(tick);
+        }
+        movie.onplay=()=>{playback();cancelAnimationFrame(ticker);lastFrame=-1;tick()};
+        movie.onpause=movie.onended=()=>{cancelAnimationFrame(ticker);playback();refresh()};
+        movie.ontimeupdate=movie.onseeked=refresh;
         movie.onerror=()=>{$('msg').textContent='Keep review.html beside the cut folders. Use Save MP4 for a local player.'};
         const scrub=e=>{const r=lane.getBoundingClientRect();seek((e.clientX-r.left)/r.width*c.frames)};
         lane.onpointerdown=e=>{lane.setPointerCapture(e.pointerId);scrubbing=true;scrub(e)};
         lane.onpointermove=e=>{if(scrubbing)scrub(e)};lane.onlostpointercapture=()=>{scrubbing=false};
         $('zoom').oninput=()=>{lane.style.width=$('zoom').value*100+'%';redraw();$('scroll').scrollLeft=frame()/c.frames*lane.clientWidth-$('scroll').clientWidth/2};
         document.onkeydown=e=>{
-          if(e.target.tagName==='INPUT'||e.metaKey||e.ctrlKey||e.altKey)return;
+          if(outline.open||e.target.tagName==='INPUT'||e.metaKey||e.ctrlKey||e.altKey)return;
           if(e.key===' '&&e.target.tagName==='BUTTON')return;
           const map={' ':toggle,ArrowLeft:()=>seek(frame()-(e.shiftKey?30:1)),ArrowRight:()=>seek(frame()+(e.shiftKey?30:1)),'[':()=>jump(-1),']':()=>jump(1),Home:()=>seek(0),End:()=>seek(c.frames-1)};
           if(Object.hasOwn(map,e.key)){e.preventDefault();map[e.key]()}

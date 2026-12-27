@@ -58,6 +58,18 @@ struct StudioProbe: Decodable {
 
 extension MediaTools {
     static func studio() async throws -> MediaTools {
+        #if os(macOS)
+        // The full Homebrew formula is keg-only. Prefer its matched tools
+        // for libass without changing the user's PATH or Quick Clips.
+        for directory in ["/opt/homebrew/opt/ffmpeg-full/bin", "/usr/local/opt/ffmpeg-full/bin"] {
+            let ffmpeg = directory + "/ffmpeg"
+            let ffprobe = directory + "/ffprobe"
+            if FileManager.default.isExecutableFile(atPath: ffmpeg),
+               FileManager.default.isExecutableFile(atPath: ffprobe) {
+                return MediaTools(ffmpegPath: ffmpeg, ffprobePath: ffprobe)
+            }
+        }
+        #endif
         guard let ffmpeg = await ToolLocator.find("ffmpeg") else { throw Clip4XError.missingTool("ffmpeg") }
         guard let ffprobe = await ToolLocator.find("ffprobe") else { throw Clip4XError.missingTool("ffprobe") }
         return MediaTools(ffmpegPath: ffmpeg, ffprobePath: ffprobe)

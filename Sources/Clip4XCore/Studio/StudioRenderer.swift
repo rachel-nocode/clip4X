@@ -80,8 +80,10 @@ public struct StudioGeometry: Equatable, Sendable {
 extension StudioStore {
     /// Generate a disposable framing proof. Only renderReview can mint a review.
     public func previewStill(_ project: StudioProject, index: Int, at frame: Int) async throws -> Data {
+        try project.validate()
         let edit = try project.cut(index).edit
         guard let pos = edit.timeline.position(at: frame) else { throw Clip4XError.invalidMedia("Choose a timeline frame.") }
+        try await verifySource(project)
         let media = try await MediaTools.studio()
         let dir = root.appendingPathComponent("still-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: false)
@@ -141,7 +143,7 @@ private extension MediaTools {
         guard settings.captions, !cards.isEmpty else { return false }
         let filters = try await ProcessRunner.run(ffmpegPath, ["-hide_banner", "-filters"])
         guard filters.stdout.contains(" ass ") else {
-            throw Clip4XError.exportFailed("Burned captions need FFmpeg with libass. Install a build with the ass filter or turn captions off for an SRT sidecar.")
+            throw Clip4XError.exportFailed("Burned captions need FFmpeg with libass. On Mac use brew install ffmpeg-full, or turn captions off for an SRT sidecar.")
         }
         try StudioTranscript.ass(cards, canvas: settings.canvas)
             .write(to: dir.appendingPathComponent("cards.ass"), atomically: true, encoding: .utf8)
@@ -158,12 +160,14 @@ private extension MediaTools {
         let many = clips.count > groupSize
         var parts = [String]()
         let geometry = try StudioGeometry(project: project, settings: edit.settings)
+        let allCards = edit.settings.captions
+            ? StudioTranscript.cards(project.analysis.transcript, timeline: edit.timeline) : []
         for i in stride(from: 0, to: clips.count, by: groupSize) {
             let group = Array(clips[i..<min(i + groupSize, clips.count)])
             let part = "part-\(i).mov"
             parts.append("file '\(part)'")
             if many { status("Rendering clips \(i + 1)–\(i + group.count) of \(clips.count)") }
-            let cards = StudioTranscript.cards(project.analysis.transcript, timeline: StudioTimeline(group))
+            let cards = StudioTranscript.window(allCards, start: edit.timeline.offset(of: i), count: StudioTimeline(group).count)
             let burn = try await prepareCaptions(cards, settings: edit.settings, in: dir)
             var args = ["-filter_complex_threads", "3"]
             var filters = [String]()

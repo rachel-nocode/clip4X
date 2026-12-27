@@ -9,9 +9,16 @@ public struct WhisperTranscriber: Sendable {
         self.model = model
     }
 
-    public func transcribe(audioURL: URL, outputDirectory: URL) async throws -> [TranscriptSegment] {
+    public func transcribe(audioURL: URL, outputDirectory: URL, ffmpegPath: String? = nil) async throws -> [TranscriptSegment] {
         try FileManager.default.createDirectory(at: outputDirectory, withIntermediateDirectories: true)
 
+        // A keg-only FFmpeg may be available to Studio but absent from Finder's
+        // PATH. Scope this to the one Whisper process that decodes the WAV.
+        let environment = ffmpegPath.map { executable in
+            let bin = URL(fileURLWithPath: executable).deletingLastPathComponent().path
+            let inherited = ProcessInfo.processInfo.environment["PATH"] ?? ""
+            return ["PATH": [bin, ToolLocator.defaultSearchPath, inherited].filter { !$0.isEmpty }.joined(separator: ":")]
+        }
         _ = try await ProcessRunner.run(whisperPath, [
             audioURL.path,
             "--model", model,
@@ -20,7 +27,7 @@ public struct WhisperTranscriber: Sendable {
             "--output_format", "json",
             "--output_dir", outputDirectory.path,
             "--verbose", "False"
-        ])
+        ], environment: environment)
 
         let jsonURL = outputDirectory
             .appendingPathComponent(audioURL.deletingPathExtension().lastPathComponent)

@@ -34,25 +34,6 @@ struct EpisodeManifest: Codable {
 }
 
 struct EpisodeCut: Codable {
-    struct Chapter: Codable {
-        let frame: Int
-        let source: Int
-        let title: String
-    }
-    struct Evidence: Codable {
-        let before: Int
-        let after: Int
-        let sourceBefore: Int
-        let sourceAfter: Int
-        let cue: Int
-        let held: Int
-    }
-    struct RangeRow: Codable {
-        let label: String
-        let start: Int
-        let end: Int
-        let offset: Int
-    }
     let name: String
     let folder: String
     let frames: Int
@@ -66,11 +47,12 @@ struct EpisodeCut: Codable {
     let reviewID: UUID
     let posterSource: Int
     let poster: Int
-    let ranges: [RangeRow]
-    let chapters: [Chapter]
-    let evidence: Evidence?
+    let ranges: [StudioOutline.RangeRow]
+    let chapters: [StudioOutline.Chapter]
+    let evidence: StudioOutline.Evidence?
     let titles: [String]
     let social: String
+    let quoteSource: Int?
     let peaks: [UInt8]
     let tiles: Int
 
@@ -93,45 +75,13 @@ struct EpisodeCut: Codable {
         reviewID = review.id
         posterSource = edit.posterFrame
         poster = t.offsets(forSource: edit.posterFrame).first ?? 0
-        ranges = t.clips.enumerated().map { i, clip in
-            RangeRow(label: clip.label, start: clip.range.start, end: clip.range.end, offset: t.offset(of: i))
-        }
-        var chapters = [Chapter]()
-        for note in p.notes {
-            for frame in t.offsets(forSource: note.sourceFrame) {
-                chapters.append(Chapter(frame: frame, source: note.sourceFrame, title: note.text))
-            }
-        }
-        let linked = p.analysis.selects.compactMap(\.cue).filter { $0.stable }
-        var comparison: Evidence?
-        for cue in linked {
-            guard let i = t.clips.firstIndex(where: { $0.range.contains(cue.before) && $0.range.contains(cue.after) }) else { continue }
-            let shift = t.offset(of: i) - t.clips[i].range.start
-            let choice = Evidence(before: shift + cue.before, after: shift + cue.after,
-                                  sourceBefore: cue.before, sourceAfter: cue.after, cue: cue.frame,
-                                  held: min(cue.held, t.clips[i].range.end - cue.frame))
-            if comparison == nil || (cue.frame..<(cue.frame + cue.held)).contains(edit.posterFrame) { comparison = choice }
-        }
-        evidence = comparison
-        if let comparison, !chapters.contains(where: { abs($0.source - comparison.cue) < 45 }) {
-            chapters.append(Chapter(frame: comparison.after - comparison.sourceAfter + comparison.cue,
-                                    source: comparison.cue, title: "Screen change"))
-        }
-        for r in ranges where !chapters.contains(where: { abs($0.frame - r.offset) < 30 }) {
-            chapters.append(Chapter(frame: r.offset, source: r.start, title: r.label))
-        }
-        if !chapters.contains(where: { $0.frame == 0 }), let first = ranges.first {
-            chapters.append(Chapter(frame: 0, source: first.start, title: edit.name))
-        }
-        self.chapters = chapters.sorted { $0.frame < $1.frame }
-        let excerpt = cards.prefix(3).map(\.text).joined(separator: " ")
-        let subject = p.notes.first { abs($0.sourceFrame - edit.posterFrame) < 30 }?.text ?? edit.name
-        titles = [p.title, "\(p.title) | \(subject)", "A closer look at \(p.title)"].map { String($0.prefix(100)) }
-        var lines = [p.title]
-        if !excerpt.isEmpty { lines.append("“\(excerpt)”") }
-        if let maker = p.confirmedMaker { lines.append("By \(maker)") }
-        if let url = p.confirmedURL { lines.append(url) }
-        social = lines.joined(separator: "\n")
+        let outline = StudioOutline(project: p, edit: edit)
+        ranges = outline.ranges
+        chapters = outline.chapters
+        evidence = outline.evidence
+        titles = outline.titles
+        social = outline.social
+        quoteSource = outline.quoteSource
         self.peaks = peaks
         self.tiles = tiles
     }
@@ -247,6 +197,9 @@ extension StudioStore {
             if cut.srt { lines.append("[Caption sidecar](\(cut.folder)/captions.srt)") }
             lines += ["", "### Title options", ""] + cut.titles.map { "- \(literal($0))" }
             lines += ["", "### Suggested social copy", ""] + cut.social.components(separatedBy: .newlines).map { "    \($0)" }
+            if let frame = cut.quoteSource {
+                lines += ["", "Quoted from the supplied transcript at source \(StudioTime.code(frame)). Verify against the recording."]
+            }
             lines += ["", "### Chapters and notes", ""]
             for chapter in cut.chapters {
                 let link = "\(video)#t=\(StudioTime.seconds(chapter.frame))"

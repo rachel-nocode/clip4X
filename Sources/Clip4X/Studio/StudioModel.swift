@@ -32,6 +32,8 @@ final class StudioModel: ObservableObject {
     @Published var isShowingBriefs = false
     let deck = StudioDeck()
     private var workID: UUID?
+    private var cutHistory = [UUID: StudioHistory]()
+    private var playheads = [UUID: Int]()
     private let recentKey = "Clip4X.studio.recent.v1"
 
     init() {
@@ -134,28 +136,42 @@ final class StudioModel: ObservableObject {
     }
 
     private func install(_ project: StudioProject, store: StudioStore) {
+        cutHistory.removeAll()
+        playheads.removeAll()
         self.project = project
         self.store = store
         inspector = .edit
         browser = .selects
         selectIndex = 0
-        chooseCut(0)
+        chooseCut(0, rememberCurrent: false)
         remember()
         status = "Saved locally"
     }
 
-    func chooseCut(_ index: Int) {
+    func chooseCut(_ index: Int, rememberCurrent: Bool = true) {
         guard let project, project.cuts.indices.contains(index), let store else { return }
+        if rememberCurrent, let active = cut {
+            cutHistory[active.id] = history
+            if let frame = deck.timelineFrame(active.edit.timeline) {
+                playheads[active.id] = frame
+            }
+        }
         pin = nil
         cutIndex = index
-        clipIndex = 0
-        history = StudioHistory()
         let item = project.cuts[index]
+        let frame = min(playheads[item.id] ?? 0, item.edit.timeline.count - 1)
+        clipIndex = item.edit.timeline.position(at: frame)?.index ?? 0
+        history = cutHistory[item.id] ?? StudioHistory()
         if let review = item.review {
-            deck.review(review, root: store.root)
+            deck.review(review, root: store.root, at: frame)
         } else {
-            deck.assembly(item.edit.timeline, source: project.source, at: 0)
+            deck.assembly(item.edit.timeline, source: project.source, at: frame)
         }
+    }
+
+    func followPlayhead(_ frame: Int) {
+        guard deck.mode != .source, let pos = cut?.edit.timeline.position(at: frame), clipIndex != pos.index else { return }
+        clipIndex = pos.index
     }
 
     func chooseSelect(_ index: Int) {
@@ -333,11 +349,23 @@ final class StudioModel: ObservableObject {
         rescan(demo: analysis.demo, face: analysis.face, speech: model ? .localWhisperModel(url) : .json(url))
     }
 
-    private func rescan(demo: NormalizedRect?, face: NormalizedRect?, speech: StudioSpeech? = nil) {
+    func updateScreenText(_ enabled: Bool) {
+        guard let a = project?.analysis else { return }
+        rescan(demo: a.demo, face: a.face, readScreenText: enabled)
+    }
+
+    func detachTranscript() {
+        guard let a = project?.analysis else { return }
+        rescan(demo: a.demo, face: a.face, speech: StudioSpeech.none)
+    }
+
+    private func rescan(demo: NormalizedRect?, face: NormalizedRect?, speech: StudioSpeech? = nil, readScreenText: Bool? = nil) {
         guard let p = project, let store else { return }
         run("Refreshing evidence") { progress in
-            let updated = try await store.rescan(p, demo: demo, face: face, speech: speech, status: progress)
+            let updated = try await store.rescan(p, demo: demo, face: face, speech: speech,
+                                                 readScreenText: readScreenText, status: progress)
             self.project = updated
+            self.cutHistory.removeAll()
             self.history = StudioHistory()
             self.selectIndex = 0
             self.browser = .selects
