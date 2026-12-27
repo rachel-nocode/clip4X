@@ -34,8 +34,19 @@ struct StudioProbe: Decodable {
         let angle = v.side_data_list?.compactMap(\.rotation).first ?? 0
         let rotated = angle % 180 != 0
         let length = Int(floor(seconds * Double(StudioTime.fps) + 0.0001))
+        var audioSpan: StudioRange?
+        if let track = audio, let start = Double(track.start_time ?? ""), let duration = Double(track.duration ?? ""),
+           let videoStart = Double(v.start_time ?? ""), start.isFinite, duration.isFinite, videoStart.isFinite, duration > 0 {
+            // A missing tail or a leading gap is not evidence of silence. Keep
+            // only whole frames inside the measured audio and video overlap.
+            let first = ceil(max(0, start - videoStart) * Double(StudioTime.fps))
+            let end = floor(min(seconds, start - videoStart + duration) * Double(StudioTime.fps))
+            if end - first >= Double(StudioTime.minFrames) {
+                audioSpan = StudioRange(Int(first), min(length, Int(end)))
+            }
+        }
         return StudioSource(url: url, sha256: sha256, length: length, width: rotated ? h : w, height: rotated ? w : h,
-                            hasAudio: audio != nil, frameRate: v.avg_frame_rate ?? "0/0")
+                            hasAudio: audio != nil, frameRate: v.avg_frame_rate ?? "0/0", audioSpan: audioSpan)
     }
 
     func validateRender(edit: StudioEdit, hasAudio: Bool) throws {

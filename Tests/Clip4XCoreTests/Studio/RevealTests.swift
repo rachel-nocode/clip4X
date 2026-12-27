@@ -64,8 +64,8 @@ import Testing
     @Test func episodeOnlyTrimsAConfirmedSilentRoundTrip() throws {
         let cues = try RevealDetector.observe(fixture(), demo: pin, length: 900)
         let silence = [UInt8](repeating: 0, count: 900)
-        func proposed(_ peaks: [UInt8], speech: [TranscriptSegment] = []) -> [StudioRange] {
-            StudioTimeline.quietSwitches(cues: cues, peaks: peaks, speech: speech, length: 900)
+        func proposed(_ peaks: [UInt8], speech: [TranscriptSegment] = [], audio: StudioRange? = StudioRange(0, 900)) -> [StudioRange] {
+            StudioTimeline.quietSwitches(cues: cues, peaks: peaks, speech: speech, length: 900, audioSpan: audio)
         }
         let gaps = proposed(silence)
         #expect(gaps == [StudioRange(204, 240)])
@@ -78,6 +78,9 @@ import Testing
         voice[215] = 1
         #expect(proposed(voice).isEmpty)
         #expect(proposed([]).isEmpty)
+        #expect(proposed(silence, audio: nil).isEmpty)
+        #expect(proposed(silence, audio: StudioRange(0, 180)).isEmpty)
+        #expect(proposed(silence, audio: StudioRange(206, 900)).isEmpty)
         #expect(proposed(silence, speech: [TranscriptSegment(start: 6.65, end: 7.1, text: "Here.")]).isEmpty)
         #expect(StudioTimeline.episode(length: 900, omitting: []).clips.map(\.range) == [StudioRange(0, 900)])
     }

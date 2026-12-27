@@ -1,7 +1,7 @@
 ---
 version: alpha
-name: Clip4X Material System
-description: Google-inspired visual system for a local macOS clip repurposer.
+name: Clip4X Quick Clips Material System
+description: Historical design tokens for the Quick Clips workspace. Creator Studio uses the separate macOS design below.
 colors:
   primary: "#1A73E8"
   primary-hover: "#1558B0"
@@ -101,7 +101,27 @@ components:
     size: 36px
 ---
 
-## Overview
+## Creator Studio
+
+The default macOS editor uses its own graphite workspace. Keep the recording at the
+center and give the timeline the full window width. Use the left column for episodes,
+source media, cuts and selects. Keep evidence, framing, notes and approval in the
+right inspector. Editing controls must act on the selected media or explain what
+input is missing. Keep Quick Clips in its own window.
+
+- Use the five neutral surfaces in StudioStyle. Reserve jade for the active range,
+  selected item and next available action. Amber marks a playhead or a decision
+  that needs attention. Include text or shape cues alongside color.
+- Use fixed-width digits for time. Show which clock belongs to the recording and
+  which belongs to the edit. Durations include frames. The out boundary is exclusive.
+- Use actual source frames and measured audio peaks. Keep the two sides of a
+  screen change visible. A comparison is an observation that the editor can verify.
+- Leave footage clear of decorative titles. Fit pinned regions without stretching.
+  Place small groups of plain words in a dedicated caption lane with room below.
+- Keep the offline reviewer visually related and read-only. Label the editable XML
+  and approved movie separately. A browser preview documents that reviewer only.
+
+## Quick Clips legacy reference
 
 Clip4X should feel like a focused Google productivity tool: bright, direct, approachable, and functional. The UI should favor clear surfaces, blue primary actions, subtle outlines, and dense-but-readable workflow controls.
 

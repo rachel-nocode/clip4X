@@ -108,6 +108,23 @@ import Testing
         #expect(throws: Clip4XError.self) { try probe("0", "60").validateRender(edit: edit, hasAudio: false) }
     }
 
+    @Test func audioCoverageUsesTheOverlapWithPicture() throws {
+        func overlap(start: Double, duration: Double) throws -> StudioRange? {
+            let json = """
+            {"streams":[
+                {"codec_name":"h264","codec_type":"video","width":800,"height":600,"start_time":"2","duration":"10"},
+                {"codec_name":"aac","codec_type":"audio","start_time":"\(start)","duration":"\(duration)"}
+            ],"format":{"duration":"12"}}
+            """
+            let input = try JSONDecoder().decode(StudioProbe.self, from: Data(json.utf8))
+            return try input.source(url: URL(fileURLWithPath: "/tmp/fixture.mov"), sha256: "").audioSpan
+        }
+        #expect(try overlap(start: 3, duration: 4) == StudioRange(30, 150))
+        #expect(try overlap(start: 0, duration: 20) == StudioRange(0, 300))
+        #expect(try overlap(start: 0, duration: 1) == nil)
+        #expect(try overlap(start: 20, duration: 2) == nil)
+    }
+
     @Test func largePipesDrainConcurrently() async throws {
         let text = String(repeating: "clip4x\n", count: 80_000)
         let result = try await ProcessRunner.run("/usr/bin/tee", ["/dev/stderr"], standardInput: text)

@@ -171,7 +171,8 @@ extension StudioStore {
         analysis.sampleID = indexID
         analysis.sampleSHA256 = indexHash
         analysis.screenTextEnabled = readScreenText
-        analysis.omittedSwitches = StudioTimeline.quietSwitches(cues: cues, peaks: peaks, speech: segments, length: source.length)
+        analysis.omittedSwitches = StudioTimeline.quietSwitches(cues: cues, peaks: peaks, speech: segments,
+                                                                length: source.length, audioSpan: source.audioSpan)
         status("Saving comparison frames")
         for cue in selects.compactMap(\.cue) {
             for frame in [cue.before, cue.after] {

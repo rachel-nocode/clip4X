@@ -8,6 +8,7 @@ public struct StudioSource: Codable, Equatable, Sendable {
     public let height: Int
     public let hasAudio: Bool
     public let frameRate: String
+    public internal(set) var audioSpan: StudioRange?
     public var size: VideoSize { VideoSize(width: width, height: height) }
 }
 
@@ -270,6 +271,10 @@ public struct StudioProject: Codable, Equatable, Sendable {
             throw Clip4XError.invalidMedia("This project has an invalid source, timeline or frame index.")
         }
         try Self.validateDetails(title, confirmedURL, confirmedMaker)
+        if let span = source.audioSpan {
+            guard source.hasAudio else { throw Clip4XError.invalidMedia("Unexpected audio range.") }
+            try span.validate(length: source.length)
+        }
         try analysis.demo?.validatePin()
         try analysis.face?.validatePin()
         if let demo = analysis.demo, let face = analysis.face, demo.overlapRatio(with: face) > 0.2 {

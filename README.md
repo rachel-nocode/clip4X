@@ -4,22 +4,49 @@
 
 # Clip4X
 
-**Local-first macOS clipper — app or terminal — that turns long videos into captioned Shorts.**
+**A local macOS editing desk for screen demos, Shorts and full episodes.**
 
-Drop a video (or pass it to `clip4x`) → Whisper transcribes → Codex or Claude ranks the
-strongest moments → FFmpeg exports vertical `9:16` or square `1:1` clips.
-
-**Talking-head + demo framing:** `stack` keeps your face in the lower ~66% and floats the
-window you are showing as a rounded card on top. Use `clip4x frame` to tune the crop
-before you encode.
-
-Clipping runs entirely on your machine. Uploading is optional through YouTube or Zernio.
+Find the moment the screen changes, compare real frames and export the exact edit you approved.
 
 </div>
 
 ---
 
-## Features
+## Creator Studio
+
+This feature branch opens in Studio. The original app is available under **Projects → Quick Clips**.
+Studio reads local recordings and writes local files. It has no account, agent, posting or upload step.
+The existing Quick Clips and terminal workflows retain their own optional integrations.
+
+On macOS 14 or newer, use Swift 6 and a local FFmpeg with ffprobe, libx264 and the ass filter for
+burned captions. Studio recognizes the standard Apple Silicon and Intel Homebrew locations for
+[ffmpeg-full](https://formulae.brew.sh/formula/ffmpeg-full).
+
+~~~sh
+brew install ffmpeg-full
+swift run Clip4X
+~~~
+
+1. Import a recording you own. Pick a select to compare the **Before** and **After** frames.
+   A held screen change can appear even during complete silence. Check what the change means.
+2. Pin a demo and optional face on **Source**. Import timed JSON or choose a trusted local Whisper
+   model to link a spoken promise and add captions. The initial visual pass needs neither.
+3. Start a **New Short** from a select or mark a source range with **I** and **O**.
+   Trim, split, reorder or restore the full recording. **Assembly** plays the source edits.
+   **Preview framing** shows the composed frame. **Render review** makes the complete output.
+4. Check the voice, action and text in **Review**. Approve each finished edit explicitly.
+   Export one approved cut or package the entire episode. The package includes the approved MP4s,
+   thumbnail frames, caption sidecars where available, an offline reviewer, copy, chapters and
+   editable FCPXML pointing to the original recording. Final Cut import still needs Mac verification.
+
+Projects autosave under **Movies / Clip4X Studio**. Keep source files where they are.
+For terminal use, run **swift run clip4x -- studio help**. The Studio CLI and portable tests also run
+on Linux. The native window, Apple media frameworks and historical commands require macOS.
+
+See the [Studio workflow and architecture](docs/creator-studio.md) and
+[reproducible synthetic checks](docs/studio-verification.md).
+
+## Quick Clips features
 
 - **Drag-and-drop** any FFmpeg-readable video (MP4, MOV, …).
 - **Import your own YouTube video** — paste a URL after connecting your channel.
@@ -35,7 +62,7 @@ Clipping runs entirely on your machine. Uploading is optional through YouTube or
 
 ## Editorial review desk (revival)
 
-The macOS app defaults to **Editorial**, a restrained demo-first layout for
+Quick Clips defaults to **Editorial**, a restrained demo-first layout for
 creator tutorials and Shorts. The complete screen and face regions fit into
 separate panels (no forced zoom); captions use a separate lower matte band to
 avoid covering the product, face, or typical player controls. Uncertain Auto
@@ -65,7 +92,7 @@ The terminal default remains Classic for older scripts. Source analyses use a
 transcript; the ranking model cannot see the video. Always review real footage
 before publishing.
 
-## Post to YouTube (optional)
+## Quick Clips and YouTube (optional)
 
 Clip4X can upload exported clips straight to YouTube as Shorts, immediately or on a
 schedule. Because Clip4X is open source, it ships **no shared Google credentials** —
@@ -103,7 +130,7 @@ drop the file instead.
 > 7 days. A clip is treated as a Short by being vertical/square, ≤ 3 min, with
 > `#Shorts` in the title/description — Clip4X adds that automatically.
 
-## Requirements
+## Quick Clips requirements
 
 macOS 14 (Sonoma) or later, plus these tools on your `PATH`:
 
@@ -151,7 +178,7 @@ swift run clip4x -- run talk.mov --layout stack --out ~/Desktop/Clip4X\ Exports
 `--face` / `--demo` are normalized `x,y,w,h` in **0...1**, origin **top-left**.
 `--face-band` (default `0.66`) is how much of the 9:16 frame the face occupies.
 
-## Terminal
+## Quick Clips terminal commands
 
 ```sh
 swift run clip4x -- help
@@ -224,9 +251,10 @@ swift run Clip4X
 
 ```
 Sources/
-  Clip4X/          SwiftUI app (UI, AppModel)
+  Clip4X/          SwiftUI Studio and original Quick Clips window
   Clip4XCLI/       Terminal entry point (`clip4x`)
-  Clip4XCore/      Pipeline: transcription, ranking, FFmpeg, captions, framing
+  Clip4XCore/      Shared media tools and the Quick Clips pipeline
+  Clip4XCore/Studio/   Local indexing, timeline, rendering, approvals and packaging
 Assets/AppIcon/    App icon (.icns + iconset)
 ```
 

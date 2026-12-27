@@ -220,13 +220,14 @@ extension StudioTimeline {
     /// Propose removing only short, silent trips to another window that return
     /// to the previous image. Keep a handle on both sides for sampling error.
     static func quietSwitches(
-        cues: [FrameCue], peaks: [UInt8], speech: [TranscriptSegment], length: Int
+        cues: [FrameCue], peaks: [UInt8], speech: [TranscriptSegment], length: Int, audioSpan: StudioRange?
     ) -> [StudioRange] {
-        guard !peaks.isEmpty, length > 0 else { return [] }
+        guard let audioSpan, !peaks.isEmpty, length > 0 else { return [] }
         var gaps = [StudioRange]()
         for cue in cues where cue.briefRoundTrip == true {
             let gap = StudioRange(cue.frame - 6, cue.frame + cue.held + 6)
             guard gap.start >= (gaps.last?.end ?? 0) + 30, gap.end <= length - 30,
+                  gap.start - 6 >= audioSpan.start, gap.end + 6 <= audioSpan.end,
                   !speech.contains(where: {
                       $0.start < StudioTime.secondsFor(gap.end + 6) && $0.end > StudioTime.secondsFor(gap.start - 6)
                   }) else { continue }

@@ -127,6 +127,14 @@ def run(args):
             assert page.evaluate("document.body.scrollWidth<=innerWidth"), f"Overflow at {width}px"
             if width == 390:
                 capture("Phone", full_page=True)
+                page.locator(".cut").nth(1).click()
+                wait_frame(page, 0, 1920)
+                compare(full, "after")
+                page.evaluate("window.scrollTo(0,0)")
+                assert page.locator("#view").bounding_box()["height"] < 350
+                capture("Phone-wide")
+                page.locator(".cut").first.click()
+                wait_frame(page, 0, 1080)
         assert page.evaluate("Array.from(document.images).every(i=>i.complete&&i.naturalWidth>0)")
         assert not errors, errors
         browser.close()

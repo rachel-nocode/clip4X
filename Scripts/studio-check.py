@@ -161,6 +161,25 @@ def check(args):
     assert rebuilt["analysis"]["selects"][0]["cue"] == top["cue"]
     report["cacheRecovery"] = True
 
+    if audio:
+        print("Checking fractional input FPS, early audio EOF and ten cuts", flush=True)
+        partial = work/"Early audio end.mp4"
+        mixed = work/"Many edits"
+        ffmpeg("-ss", 13, "-t", 20, "-i", video, "-vf", "fps=30000/1001", "-af", "atrim=duration=6",
+               "-threads", 3, "-c:v", "libx264", "-preset", "veryfast", "-crf", 18, "-c:a", "aac", partial)
+        cli("create", mixed, partial, "--demo", DEMO, "--face", FACE, "--no-ocr")
+        fractional = show(mixed)
+        assert fractional["source"]["frameRate"] == "30000/1001"
+        assert fractional["source"]["audioSpan"]["end"] <= 181
+        assert not fractional["analysis"]["omittedSwitches"]
+        cli("edit", mixed, "--restore", "source", "--trim", "0,1.9,3.1", "--range", "3.1,4.43",
+            "--range", "4.433,5.60", "--range", "5.6,6.13", "--range", "12.8,13.3", "--range", "13.3,13.63",
+            "--range", "13.633,14.83", "--range", "14.83,15.26", "--range", "15.26,16.4667", "--range", "16.46667,18.2")
+        cli("review", mixed)
+        many = show(mixed)["cuts"][0]["review"]
+        check_movie(mixed/f"review-{many['id']}.mp4", 289, (1080, 1920), True)
+        report["fractionalInputTenEdits"] = many["length"]
+
     print("Checking the promise, held screen and rejected distraction", flush=True)
     cli("create", project, video, "--demo", DEMO, "--face", FACE, "--transcript", transcript,
         "--title", "Checkout QA · Synthetic demo")
