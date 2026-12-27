@@ -44,6 +44,16 @@ public enum ToolLocator {
 }
 
 public enum ProcessRunner {
+    // A verbose encoder or a long transcript can fill either pipe before exit.
+    // Drain both on blocking I/O queues, including while writing to stdin.
+    private static func read(_ pipe: Pipe) async -> Data {
+        await withCheckedContinuation { continuation in
+            DispatchQueue.global(qos: .utility).async {
+                continuation.resume(returning: pipe.fileHandleForReading.readDataToEndOfFile())
+            }
+        }
+    }
+
     public static func run(
         _ executablePath: String,
         _ arguments: [String],
@@ -85,16 +95,20 @@ public enum ProcessRunner {
             }
 
             try process.run()
+            async let outputData = read(stdoutPipe)
+            async let diagnostics = read(stderrPipe)
             if let standardInput, let data = standardInput.data(using: .utf8) {
-                stdinPipe.fileHandleForWriting.write(data)
-                try? stdinPipe.fileHandleForWriting.close()
+                await withCheckedContinuation { continuation in
+                    DispatchQueue.global(qos: .utility).async {
+                        try? stdinPipe.fileHandleForWriting.write(contentsOf: data)
+                        try? stdinPipe.fileHandleForWriting.close()
+                        continuation.resume()
+                    }
+                }
             }
+            let stdout = String(data: await outputData, encoding: .utf8) ?? ""
+            let stderr = String(data: await diagnostics, encoding: .utf8) ?? ""
             process.waitUntilExit()
-
-            let stdoutData = stdoutPipe.fileHandleForReading.readDataToEndOfFile()
-            let stderrData = stderrPipe.fileHandleForReading.readDataToEndOfFile()
-            let stdout = String(data: stdoutData, encoding: .utf8) ?? ""
-            let stderr = String(data: stderrData, encoding: .utf8) ?? ""
             let result = ProcessResult(stdout: stdout, stderr: stderr, status: process.terminationStatus)
 
             if process.terminationStatus != 0 {

@@ -1,4 +1,6 @@
+#if canImport(AppKit)
 import AppKit
+#endif
 import Foundation
 
 public struct CaptionCard: Hashable, Sendable {
@@ -60,6 +62,14 @@ public enum CaptionTimeline {
 public struct CaptionOverlayRenderer: Sendable {
     public init() {}
 
+    func hookOffsetFromTop(ratio: ExportRatio, layout: ResolvedLayout) -> CGFloat {
+        if layout.usesStackPlacement, ratio == .vertical {
+            return 720
+        }
+        return ratio == .vertical ? 220 : 104
+    }
+
+    #if canImport(AppKit)
     public func writeOverlays(
         clip: ClipCandidate,
         ratio: ExportRatio,
@@ -189,13 +199,6 @@ public struct CaptionOverlayRenderer: Sendable {
             string.draw(with: drawRect, options: [.usesLineFragmentOrigin, .usesFontLeading])
             _ = context
         }
-    }
-
-    func hookOffsetFromTop(ratio: ExportRatio, layout: ResolvedLayout) -> CGFloat {
-        if layout.usesStackPlacement, ratio == .vertical {
-            return 720
-        }
-        return ratio == .vertical ? 220 : 104
     }
 
     private func renderCaption(text: String, ratio: ExportRatio, layout: ResolvedLayout, destinationURL: URL) throws {
@@ -344,6 +347,7 @@ public struct CaptionOverlayRenderer: Sendable {
             }
         }
     }
+    #endif
 }
 
 private extension String {

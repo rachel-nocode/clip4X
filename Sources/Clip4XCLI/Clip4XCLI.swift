@@ -1,5 +1,9 @@
 import Clip4XCore
+#if canImport(Darwin)
 import Darwin
+#else
+import Glibc
+#endif
 import Foundation
 
 @main
@@ -14,7 +18,18 @@ struct Clip4XCLI {
     }
 
     static func execute(_ arguments: [String]) async throws {
-        let invocation = try ClipCommand.parse(arguments)
+        let args = arguments.first == "--" ? Array(arguments.dropFirst()) : arguments
+        if args.first == "studio" {
+            try await StudioCommand.run(Array(args.dropFirst()))
+            return
+        }
+        #if os(Linux)
+        guard args.isEmpty || ["-h", "--help", "help"].contains(args[0]) else {
+            throw Clip4XError.invalidMedia("This command requires macOS. Try clip4x studio help.")
+        }
+        print(StudioCommand.help)
+        #else
+        let invocation = try ClipCommand.parse(args)
         if invocation.verb == .help {
             print(ClipInvocation.helpText)
             return
@@ -63,8 +78,10 @@ struct Clip4XCLI {
         case .workflow, .schedule:
             break
         }
+        #endif
     }
 
+    #if os(macOS)
     private static func runWorkflow(_ invocation: ClipInvocation) async throws {
         guard let input = invocation.videoPath else {
             throw Clip4XError.invalidMedia("Pass a local video or YouTube URL.")
@@ -416,4 +433,5 @@ struct Clip4XCLI {
         }
         return text
     }
+    #endif
 }

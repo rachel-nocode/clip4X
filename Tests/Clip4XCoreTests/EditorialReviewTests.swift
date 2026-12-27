@@ -117,6 +117,7 @@ import Testing
         #expect(cards[1].end <= 3)
     }
 
+    #if canImport(AppKit)
     @Test func noStickyHookInEditorial() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
@@ -131,4 +132,5 @@ import Testing
         #expect(overlays.allSatisfy { $0.url.lastPathComponent.hasPrefix("caption-") })
         #expect(overlays.first?.start == 0.5)
     }
+    #endif
 }

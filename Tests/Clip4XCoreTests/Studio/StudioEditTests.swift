@@ -1,0 +1,167 @@
+import Foundation
+import Testing
+@testable import Clip4XCore
+
+func makeStudioProject(url: URL = URL(fileURLWithPath: "/tmp/One & two.mov"),
+                       digest: String = String(repeating: "a", count: 64)) throws -> StudioProject {
+    let source = StudioSource(url: url, sha256: digest, length: 1800, width: 1600, height: 900,
+                              hasAudio: true, frameRate: "30000/1001")
+    let cue = FrameCue(frame: 870, held: 96, change: 0.16, outside: 0.01, contrast: 7, global: false, returned: false)
+    let segments = [TranscriptSegment(start: 18.5, end: 22.8, text: "Watch this. I'll run the checks and show which page fails.")]
+    let selects = RevealDetector.rank(cues: [cue], transcript: segments, length: 1800)
+    let analysis = StudioAnalysis(id: UUID(), demo: try .pin("0.075,0.10,0.575,0.80"), face: try .pin("0.70,0.20,0.25,0.40"),
+                                  transcript: segments, selects: selects, peaks: [], stripStep: 30, stripCount: 60, observedCount: 1)
+    return try StudioProject(source: source, title: "A & B", analysis: analysis)
+}
+
+@Suite struct StudioEditTests {
+    @Test func everySplitKeepsTheSourceMapping() throws {
+        let original = StudioTimeline([StudioClip(StudioRange(15, 185), label: "Intro")])
+        for blade in 6...164 {
+            var t = original
+            try t.apply(.split(at: blade), length: 190)
+            #expect(t.count == original.count)
+            #expect(t.position(at: blade)?.index == 1)
+            #expect(t.position(at: blade - 1)?.index == 0)
+            #expect(t.clips[0].range.end == t.clips[1].range.start)
+            let mapped = (0..<t.count).map { t.position(at: $0)?.source ?? -1 }
+            #expect(mapped == Array(15..<185))
+        }
+    }
+
+    @Test func trimReorderDeleteAndRepeatedSource() throws {
+        var t = StudioTimeline([StudioClip(StudioRange(15, 40), label: "One"), StudioClip(StudioRange(70, 120), label: "Two")])
+        try t.apply(.trim(index: 1, range: StudioRange(69, 86)), length: 125)
+        try t.apply(.move(from: 1, to: 0), length: 125)
+        try t.apply(.append([StudioClip(StudioRange(68, 85), label: "Replay")]), length: 125)
+        #expect(t.count == 59)
+        #expect(t.offset(of: 1) == 17)
+        #expect(t.position(at: 17)?.source == 15)
+        #expect(t.offsets(forSource: 70) == [1, 44])
+        #expect(t.position(at: 59) == nil)
+        #expect(t.position(at: -1) == nil)
+        try t.apply(.remove(index: 1), length: 125)
+        #expect(t.count == 34)
+        #expect(t.offsets(forSource: 70) == [1, 19])
+    }
+
+    @Test func invalidEditsAreAtomic() throws {
+        let original = StudioTimeline([StudioClip(StudioRange(0, 45), label: "One")])
+        let invalid: [StudioTimeline.Edit] = [
+            .split(at: 0), .split(at: 5), .split(at: 40), .split(at: -1),
+            .trim(index: 0, range: StudioRange(-1, 15)), .trim(index: 0, range: StudioRange(3, 2)),
+            .trim(index: 0, range: StudioRange(1, 46)), .trim(index: -1, range: StudioRange(0, 10)),
+            .trim(index: 0, range: StudioRange(Int.min, Int.max)), .append(original.clips),
+            .move(from: 0, to: 1), .remove(index: 0), .remove(index: 1), .replace([])
+        ]
+        for op in invalid {
+            var t = original
+            #expect(throws: Clip4XError.self) { try t.apply(op, length: 45) }
+            #expect(t == original)
+        }
+        for seconds in [-0.1, .infinity, .nan, 86401] {
+            #expect(throws: Clip4XError.self) { try StudioTime.frame(seconds) }
+        }
+        #expect(StudioTime.code(109831) == "01:01:01:01")
+    }
+
+    @Test func historyNeverRestoresApproval() throws {
+        var p = try makeStudioProject()
+        var history = StudioHistory()
+        let old = p.cuts[0].edit
+        let receipt = StudioReview(id: UUID(), inputsSHA256: "unused", videoSHA256: "unused", length: old.timeline.count,
+                                   hasAudio: true, approved: true)
+        p.cuts[0].review = receipt
+        p.cuts[1].review = receipt
+        history.record(old)
+        try p.change(0) { $0.settings.canvas = .horizontal }
+        #expect(p.cuts[0].review == nil)
+        #expect(p.cuts[1].approved)
+        let undone = history.undo(p.cuts[0].edit)
+        let undo = try #require(undone)
+        try p.change(0) { $0 = undo }
+        #expect(p.cuts[0].edit == old)
+        #expect(p.cuts[0].review == nil)
+        let redone = history.redo(p.cuts[0].edit)
+        let redo = try #require(redone)
+        #expect(redo.settings.canvas == .horizontal)
+        try p.addNote(StudioNote(sourceFrame: 1, text: "A source note"))
+        #expect(p.cuts.allSatisfy { !$0.approved })
+        #expect(throws: Clip4XError.self) { try p.addNote(StudioNote(sourceFrame: 1800, text: "Past the end")) }
+    }
+
+    @Test func geometryKeepsBothPanelsAndCaptionLaneVisible() throws {
+        let p = try makeStudioProject()
+        for canvas in StudioCanvas.allCases {
+            for layout in StudioLayout.allCases {
+                let settings = StudioSettings(canvas: canvas, layout: layout, captions: true)
+                let geometry = try StudioGeometry(project: p, settings: settings)
+                for panel in [geometry.main, geometry.face].compactMap({ $0 }) {
+                    let r = panel.placement
+                    #expect(r.width % 2 == 0 && r.height % 2 == 0 && r.x % 2 == 0 && r.y % 2 == 0)
+                    #expect(r.x >= 0 && r.y >= 0)
+                    #expect(r.x + r.width <= canvas.width)
+                    #expect(r.y + r.height <= (canvas == .vertical ? 1420 : 880))
+                    let sourceAspect = Double(panel.crop.width) / Double(panel.crop.height)
+                    #expect(abs(sourceAspect - Double(r.width) / Double(r.height)) < 0.01)
+                }
+                if let face = geometry.face {
+                    let m = geometry.main.placement
+                    #expect(m.y + m.height < face.placement.y || m.x + m.width < face.placement.x)
+                }
+                if canvas == .vertical { #expect(geometry.main.placement.width >= 900) }
+            }
+        }
+    }
+
+    @Test func captionsFollowEditsAndAvoidSilentPayoff() throws {
+        var project = try makeStudioProject()
+        let speech = project.analysis.transcript
+        let cards = StudioTranscript.cards(speech, timeline: project.cuts[0].edit.timeline)
+        #expect(cards.first?.text == "Watch this.")
+        #expect(cards.last?.text.hasSuffix("page fails.") == true)
+        #expect(cards.allSatisfy { $0.end - $0.start > 0.45 })
+        #expect(cards.allSatisfy { $0.end <= 5 })
+        try project.apply(.move(from: 1, to: 0), to: 0)
+        let t = project.cuts[0].edit.timeline
+        let moved = StudioTranscript.cards(speech, timeline: t)
+        #expect((moved.first?.start ?? 0) >= StudioTime.secondsFor(t.clips[0].range.count))
+        #expect(moved.last?.text == cards.last?.text)
+        let special = StudioTranscript.ass([CaptionCard(start: 0, end: 1, text: "{\\pos(0,0)}\nDialogue: test")], canvas: .vertical)
+        #expect(!special.contains("{\\pos(0,0)}"))
+        #expect(!special.contains("\nDialogue: test"))
+    }
+
+    @Test func acceptsRealWhisperShapeAndRejectsOutOfRangeSpeech() throws {
+        let f = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: f) }
+        let json = #"{"segments":[{"id":0,"start":0.3,"end":1.0,"text":" Hello","words":[{"word":" Hello","start":0.3,"end":1.0}]}]}"#
+        try Data(json.utf8).write(to: f)
+        let segments = try StudioTranscript.load(f, length: 100)
+        #expect(segments.count == 1)
+        #expect(segments.first?.text == "Hello")
+        #expect(segments.first?.words.count == 1)
+        #expect(throws: Clip4XError.self) { try StudioTranscript.load(f, length: 22) }
+    }
+
+    @Test func exactConfirmedMetadataAndEditableOriginalMediaReferences() throws {
+        var p = try makeStudioProject()
+        let url = "https://example.com/a%20b?q=red%26mint&x=1"
+        #expect(p.confirmedURL == nil && p.confirmedMaker == nil)
+        try p.setDetails(title: "A&B <\"demo\">", confirmedURL: url, confirmedMaker: "Creator & Co.")
+        #expect(p.confirmedURL == url)
+        #expect(p.confirmedMaker == "Creator & Co.")
+        for bad in ["http://example.com", "https://name:pass@example.com", "not a url", "https://example.com/a b"] {
+            #expect(throws: Clip4XError.self) { try p.setDetails(title: "X", confirmedURL: bad, confirmedMaker: nil) }
+        }
+        try p.addNote(StudioNote(sourceFrame: 870, text: "A < B & C"))
+        let xml = try StudioXML.document(p, indices: [0, 1])
+        #expect(xml.contains("A&amp;B &lt;&quot;demo&quot;&gt;"))
+        #expect(xml.contains("file:///tmp/One%20&amp;%20two.mov"))
+        #expect(xml.contains("frameDuration=\"1001/30000s\""))
+        #expect(xml.contains("start=\"870/30s\" duration=\"1/30s\" value=\"A &lt; B &amp; C\""))
+        #expect(xml.components(separatedBy: "<project ").count == 3)
+        #expect(!xml.contains("https://"))
+        #expect(!xml.contains("review-"))
+    }
+}

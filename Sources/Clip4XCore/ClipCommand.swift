@@ -122,6 +122,7 @@ public struct ClipInvocation: Equatable, Sendable {
     clip4x — cut talking-head + demo videos into vertical Shorts from the terminal.
 
     Usage:
+      clip4x studio help                Local demo selects, timelines and approved packages
       clip4x run VIDEO [options]         Transcribe, rank, and export
       clip4x analyze VIDEO [--json]      Find clip moments only
       clip4x export VIDEO [options]      Export (uses --start/--end or detect)
