@@ -93,9 +93,9 @@ extension StudioStore {
         let cards = StudioTranscript.cards(project.analysis.transcript, timeline: edit.timeline)
             .filter { $0.start <= time && time < $0.end }.map { CaptionCard(start: 0, end: 1, text: $0.text) }
         let burn = try await media.prepareCaptions(cards, settings: edit.settings, in: dir)
-        let graph = ["[0:v:0]setpts=PTS-STARTPTS[source]"] + geometry.graph(canvas: edit.settings.canvas, captions: burn)
-        try await media.studioFFmpeg(MediaTools.localInput + [
-            "-ss", StudioTime.seconds(pos.source), "-i", project.source.url.path,
+        let window = StudioDecodeWindow(start: pos.source)
+        let graph = ["[0:v:0]\(window.video)[source]"] + geometry.graph(canvas: edit.settings.canvas, captions: burn)
+        try await media.studioFFmpeg(window.input(project.source) + [
             "-filter_complex_threads", "2", "-filter_complex", graph.joined(separator: ";"),
             "-map", "[out]", "-frames:v", "1", "-update", "1", "preview.png"
         ], in: dir)
@@ -174,15 +174,12 @@ private extension MediaTools {
             var inputs = ""
             for (j, clip) in group.enumerated() {
                 let range = clip.range
-                args += Self.localInput + ["-threads", "2", "-ss", StudioTime.seconds(range.start),
-                                          "-t", StudioTime.seconds(range.count + 3), "-i", project.source.url.path]
-                // Normalize VFR sources to the editing grid. Only pad a rounding
-                // gap at EOF. A larger shortfall must fail the frame-count gate.
-                filters.append("[\(j):v:0]fps=30:start_time=0,tpad=stop_mode=clone:stop_duration=0.067,trim=end_frame=\(range.count),setpts=N/(30*TB)[v\(j)]")
+                let window = StudioDecodeWindow(start: range.start, count: range.count)
+                args += window.input(project.source)
+                filters.append("[\(j):v:0]\(window.video)[v\(j)]")
                 inputs += "[v\(j)]"
                 if project.source.hasAudio {
-                    let samples = range.count * 1600
-                    filters.append("[\(j):a:0]aresample=48000:async=1:first_pts=0,apad=whole_len=\(samples),atrim=end_sample=\(samples),asetpts=N/SR/TB[a\(j)]")
+                    filters.append("[\(j):a:0]\(window.audio)[a\(j)]")
                     inputs += "[a\(j)]"
                 }
             }

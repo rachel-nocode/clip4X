@@ -67,6 +67,41 @@ struct StudioProbe: Decodable {
     }
 }
 
+/// A cut lives on the 30 fps edit clock. A picture may start just before
+/// its nearest edit tick (e.g. picture 570 at 30000/1001). Seeking straight
+/// to that tick discards it, so decode a short lead-in, normalize timestamps,
+/// then trim on the same grid for previews, posters and rendered edits.
+struct StudioDecodeWindow {
+    private let seek: Int
+    private let lead: Int
+    private let end: Int
+
+    init(start: Int, count: Int = 1) {
+        lead = min(start, StudioTime.fps)
+        seek = start - lead
+        end = lead + count
+    }
+
+    func input(_ source: StudioSource) -> [String] {
+        MediaTools.localInput + ["-threads", "2", "-ss", StudioTime.seconds(seek),
+                                 "-t", StudioTime.seconds(end + 3), "-i", source.url.path]
+    }
+
+    var video: String {
+        // Only bridge a rounding gap at EOF. A larger shortfall must
+        // still fail the frame-count gate.
+        "fps=30:start_time=0:round=near,tpad=stop_mode=clone:stop_duration=0.067," +
+        "trim=start_frame=\(lead):end_frame=\(end),setpts=N/(30*TB)"
+    }
+
+    var audio: String {
+        let samplesPerFrame = 48000 / StudioTime.fps
+        let finish = end * samplesPerFrame
+        return "aresample=48000:async=1:first_pts=0,apad=whole_len=\(finish)," +
+               "atrim=start_sample=\(lead * samplesPerFrame):end_sample=\(finish),asetpts=N/SR/TB"
+    }
+}
+
 extension MediaTools {
     static func studio() async throws -> MediaTools {
         #if os(macOS)
@@ -105,9 +140,10 @@ extension MediaTools {
 
     func studioFrame(_ source: StudioSource, at frame: Int, to url: URL, filter: String) async throws {
         guard (0..<source.length).contains(frame) else { throw Clip4XError.invalidMedia("Frame is outside the recording.") }
-        try await studioFFmpeg(Self.localInput + [
-            "-ss", StudioTime.seconds(frame), "-i", source.url.path, "-map", "0:v:0",
-            "-vf", filter, "-frames:v", "1", "-q:v", "2", "-update", "1", url.path
+        let window = StudioDecodeWindow(start: frame)
+        try await studioFFmpeg(window.input(source) + [
+            "-map", "0:v:0", "-vf", window.video + "," + filter,
+            "-frames:v", "1", "-q:v", "2", "-update", "1", url.path
         ])
         guard FileManager.default.fileExists(atPath: url.path) else {
             throw Clip4XError.exportFailed("No source frame at \(StudioTime.code(frame)).")

@@ -26,6 +26,10 @@ point and never resolves a ranker, connects an account, downloads a model or pub
    independently editable cuts. A cut is an ordered list of half-open source ranges on
    a 30 fps editing grid. The same arithmetic drives the playhead, ripple edits, cut
    captions, FFmpeg, chapters and XML. Source time is media-relative from zero.
+   At fractional source rates a picture can start just before its edit tick. For
+   renders, framing proofs and extracted stills, Studio seeks up to one second
+   earlier, maps video onto the editing grid and then trims. It trims the matching
+   audio at 1,600 samples per tick on a 48 kHz clock.
 3. A new project proposes a Short when there is evidence and a horizontal episode.
    The episode can omit tightly bounded silent switches that return to the same screen.
    The original recording is untouched. Reset the timeline to keep every frame.

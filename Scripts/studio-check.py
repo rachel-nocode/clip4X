@@ -19,6 +19,7 @@ from fractions import Fraction
 from pathlib import Path
 
 from PIL import Image, ImageChops, ImageStat
+from studio_fractional import check_splice
 
 ROOT = Path(__file__).resolve().parents[1]
 DEMO, FACE = "0.075,0.10,0.575,0.80", "0.70,0.20,0.25,0.40"
@@ -119,15 +120,22 @@ def check(args):
     print(f"Synthetic QA folder {work}", flush=True)
     fixture, project, silent = work/"Source", work/"Project", work/"Visual only"
     video, transcript = fixture/"storefront.mp4", fixture/"fixture.json"
-    run(sys.executable, ROOT/"Scripts"/"studio-fixture.py", fixture)
-    audio = "flite" in json.loads(transcript.read_text())["audio"]
-    report = dict(synthetic=True, audio=audio, sourceHash=sha(video))
-
     def cli(*cmd, reject=False):
         return run(args.cli, "studio", *cmd, reject=reject).decode().strip()
 
     def show(folder=project):
         return json.loads(cli("show", folder, "--json"))
+
+    print("Checking every retained 30000/1001 picture, tone and caption in both orders", flush=True)
+    splice = check_splice(work, cli, ffmpeg)
+    report = dict(synthetic=True, fractionalSplice=splice)
+    if args.fractional_only:
+        (work/"checks.json").write_text(json.dumps(report, indent=2) + "\n")
+        print("Verified both fractional splice orders and exact approved copies.")
+        return
+    run(sys.executable, ROOT/"Scripts"/"studio-fixture.py", fixture)
+    audio = "flite" in json.loads(transcript.read_text())["audio"]
+    report.update(audio=audio, sourceHash=sha(video))
 
     print("Checking the visual path with no sound, transcript or OCR", flush=True)
     ffmpeg("-i", video, "-map", "0:v:0", "-c:v", "copy", work/"silent.mp4")
@@ -281,6 +289,7 @@ if __name__ == "__main__":
         raise SystemExit("Run without -O to enable all assertions.")
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cli", type=Path, default=ROOT/".build"/"release"/"clip4x")
+    parser.add_argument("--fractional-only", action="store_true", help="Run just the 30000/1001 splice regression")
     parser.add_argument("--dtd", type=Path, help="Optional local Apple FCPXML 1.10 DTD")
     parser.add_argument("--output", type=Path, help="Existing parent folder for a new QA directory")
     config = parser.parse_args()

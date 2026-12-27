@@ -107,6 +107,44 @@ func makeStudioProject(url: URL = URL(fileURLWithPath: "/tmp/One & two.mov"),
         #expect(t.offsets(forSource: 70) == [1, 19])
     }
 
+    @Test func fractionalSpliceUndoRestoresCueAndCaptionMapping() throws {
+        // Same native source picture numbers as Scripts/studio_fractional.py.
+        func seconds(_ number: Int) -> Double { Double(number) * 1001 / 30000 }
+        func tick(_ number: Int) throws -> Int { try StudioTime.frame(seconds(number)) }
+        var project = try makeStudioProject()
+        let a = try StudioClip(StudioRange(tick(67), tick(139)), label: "A")
+        let b = try StudioClip(StudioRange(tick(570), tick(635)), label: "B")
+        let speech = [
+            TranscriptSegment(start: seconds(310), end: seconds(322), text: "FORBIDDEN GAP"),
+            TranscriptSegment(start: seconds(588), end: seconds(600), text: "CUE TWO")
+        ]
+        let cue = try tick(588)
+        let gap = try tick(310)
+        func check(_ edit: StudioEdit, source: [Int], offset: Int, times: String) {
+            let t = edit.timeline
+            let frames = (0..<t.count).compactMap { t.position(at: $0)?.source }
+            #expect(frames == source)
+            #expect(t.offsets(forSource: cue) == [offset])
+            #expect(t.offsets(forSource: gap).isEmpty)
+            let srt = StudioTranscript.srt(StudioTranscript.cards(speech, timeline: t))
+            #expect(srt.split(separator: "\n").map(String.init) == ["1", times, "CUE TWO"])
+        }
+        try project.apply(.replace([a, b]), to: 0)
+        var history = StudioHistory()
+        let ab = project.cuts[0].edit
+        history.record(ab)
+        try project.apply(.move(from: 1, to: 0), to: 0)
+        let ba = project.cuts[0].edit
+        check(ba, source: Array(571..<636) + Array(67..<139), offset: 18, times: "00:00:00,586 --> 00:00:01,067")
+        let undo = history.undo(ba)
+        let restored = try #require(undo)
+        try project.change(0) { $0 = restored }
+        #expect(project.cuts[0].edit == ab)
+        check(restored, source: Array(67..<139) + Array(571..<636), offset: 90, times: "00:00:02,986 --> 00:00:03,467")
+        let redo = history.redo(restored)
+        #expect(redo == ba)
+    }
+
     @Test func invalidEditsAreAtomic() throws {
         let original = StudioTimeline([StudioClip(StudioRange(0, 45), label: "One")])
         let invalid: [StudioTimeline.Edit] = [

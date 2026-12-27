@@ -47,7 +47,7 @@ The original macOS package retains those targets and its AppAuth dependency.
 
 | Check | Observed result |
 | --- | --- |
-| Swift release tests | 62 passed, including the portable baseline tests |
+| Swift debug and release tests | 63 passed in each configuration. All 62 previous tests remain, plus fractional splice undo and redo. |
 | Generated recording | 60 seconds at 1600 × 900 with an original test interface, illustrated face, synthetic speech and explicitly labeled transcript |
 | Quiet visual result | The held change at 00:00:28:00 placed first with no audio, no transcript and no OCR. It remained marked for comparison. |
 | Linked evidence | The transcript promise at 00:00:15:00 linked to the change held for 3.2 seconds. The 0.8-second full-window distraction at 00:00:21:00 ranked below it. |
@@ -56,6 +56,7 @@ The original macOS package retains those targets and its AppAuth dependency.
 | Horizontal edit | 1,764 frames, 1920 × 1080. The source ranges were [0, 624) and [660, 1800). |
 | Stream and frame checks | Both H.264/AAC edits decoded completely. The PNG posters matched decoded pixels at the chosen edit frames. At 390 px the caption lane had text during speech and cleared for the quiet result. |
 | Challenging media | A 30000/1001 fps input with a six-second audio track produced 289 frames across ten clips. No automatic omission was proposed beyond measured audio. The independent silent render had no audio stream. |
+| Fractional splice | All 137 picture IDs and their presentation times matched in each order. Both approved exports were byte-identical to the reviewed MP4s. |
 | Edits and storage | Invalid ranges left the project intact. A second writer could not overwrite a newer revision. Rebasing an analysis on verified samples preserved cuts. A damaged cache was regenerated. |
 | Review and export | Wrong review IDs, unapproved cuts, altered bytes, a changed source and changed settings failed their gates. The two approved exports matched their renders byte for byte. Pre-render outlines matched the final package. |
 | Interchange | XML media references, ranges, offsets and markers matched the fixture. Both projects passed Apple's 1.10 DTD. |
@@ -64,6 +65,42 @@ The original macOS package retains those targets and its AppAuth dependency.
 The synthetic example demonstrates a single test scenario. Its ordering and OCR
 are not a measured success rate on real recordings. Hashes of fresh renders can
 vary by encoder, fonts and platform. Compare each export to its own approved file.
+
+## Fractional splice regression
+
+Run **python3 Scripts/studio-check.py --fractional-only** after building the
+release CLI. This check also runs in the full suite. It found a seek error in
+the earlier renderer. Output frames 72 and 73 both showed source picture 571.
+The renderer skipped 570 even though the duration and frame count were correct.
+Seeking before the in point and trimming after rate conversion fixed the cut.
+
+The test generates 670 uniquely numbered pictures at 30000/1001 fps and original
+48 kHz test tones. It decodes the source markers and verifies both frequencies
+before editing. A contains source pictures 67–138 and B contains 570–634,
+inclusive. The edit clock is 30 fps, so those ranges become [67, 139) and
+[571, 636). The magenta gap covers all 431 intervening pictures. It carries a
+distinct label, a transcript entry and a 3 kHz tone. Picture 588 in B starts
+the retained 1 kHz tone and the caption **CUE TWO**.
+
+| Order | Picture IDs at the join | Caption interval in seconds | Visible frames | 48 kHz onset, expected / observed |
+| --- | --- | --- | --- | --- |
+| A then B | 137, 138, 570, 571 | 2.986–3.467 | 90–104 | 143341 / 143343 |
+| B then A | 633, 634, 67, 68 | 0.586–1.067 | 18–32 | 28141 / 28143 |
+
+The check reads every encoded picture without resampling, validates every PTS,
+and matches the B in-point preview and poster to pictures 570 and 588. Only
+the expected caption lane frames lit up. Tesseract read **CUE TWO** in both
+renders. The SRT, episode text, JSON and XML contained no gap label. The cue
+edges were within 1 ms after AAC encoding. The peak 3 kHz projection stayed
+below 120 against a rejection threshold of 200 and a retained peak above 12000.
+No signal above the silence limit appeared outside the retained cue and its
+10 ms guard on either side.
+
+The CLI rejected packaging immediately after reordering. Each new approval
+used its own review ID and checked the copied bytes and SHA-256. An inverse
+move restored the edit without restoring approval. The Swift history test
+separately exercises undo and redo. **checks.json** records both full picture
+sequences, caption frames, audio measurements, receipt IDs and approved digests.
 
 ## Native checks still required
 
